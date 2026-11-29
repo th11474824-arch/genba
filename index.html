@@ -248,6 +248,13 @@ var D = {
   nightOt: ['深夜残業(22時〜翌5時)', 'Night overtime (22:00–5:00)', 'Tăng ca đêm (22:00–5:00)', 'Lembur malam (22.00–05.00)', 'Night OT (22:00–5:00)'],
   hoursN: ['{n}時間', '{n} h', '{n} giờ', '{n} jam', '{n} oras'],
   content: ['作業内容', 'Work done', 'Nội dung công việc', 'Uraian pekerjaan', 'Ginawang trabaho'],
+  wk_取付: ['取付', 'Installation', 'Lắp đặt', 'Pemasangan', 'Pagkakabit'],
+  wk_解体: ['解体', 'Dismantling', 'Tháo dỡ', 'Pembongkaran', 'Pagbabaklas'],
+  wk_現説: ['現説(現場説明)', 'Site briefing', 'Khảo sát hiện trường', 'Penjelasan lokasi', 'Site briefing'],
+  wk_加工: ['加工', 'Fabrication', 'Gia công', 'Fabrikasi', 'Fabrication'],
+  wk_移動: ['移動', 'Travel', 'Di chuyển', 'Perjalanan', 'Biyahe'],
+  wk_教育: ['教育', 'Training', 'Đào tạo', 'Pelatihan', 'Pagsasanay'],
+  wkSelect: ['選んでください', 'Please select', 'Vui lòng chọn', 'Silakan pilih', 'Pumili'],
   contentPh: ['例:2F内装解体、産廃搬出2t車1台', 'e.g. 2F interior demolition, 1 truck of waste', 'Ví dụ: Tháo dỡ nội thất tầng 2, chở 1 xe rác', 'Contoh: Bongkar interior lt. 2, angkut 1 truk limbah', 'Hal.: Demolisyon sa 2F, 1 trak ng basura'],
   bento: ['弁当', 'Lunch box (bento)', 'Cơm hộp (bento)', 'Nasi kotak (bento)', 'Baon (bento)'],
   bentoYes: ['○ あり', '○ Yes', '○ Có', '○ Ya', '○ Oo'],
@@ -646,7 +653,7 @@ async function viewReport() {
     <label>${t('project')} *</label><select id="r_site"><option value="">${t('select')}</option>${siteOptions(att.siteId || (today.schedules[0] || {}).siteId)}</select>
     <label>${t('inout')}</label><div class="row"><input type="time" id="r_s" value="${esc(att.clockIn || '08:00')}"><input type="time" id="r_e" value="${esc(att.clockOut || '17:00')}"></div>
     <div class="row"><div><label>${t('ot')}</label><select id="r_ot">${[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8].map(v => `<option value="${v}">${v ? t('hoursN', { n: v }) : t('nobody')}</option>`).join('')}</select></div><div><label>${t('nightOt')}</label><select id="r_nt">${[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8].map(v => `<option value="${v}">${v ? t('hoursN', { n: v }) : t('nobody')}</option>`).join('')}</select></div></div>
-    <label>${t('content')} *</label><textarea id="r_c" placeholder="${t('contentPh')}"></textarea>
+    <label>${t('content')} *</label><select id="r_c">${workOptions('')}</select>
     <label>${t('bento')}</label><div class="seg" id="r_bento" style="margin-bottom:0"><button type="button" data-bt="○">${t('bentoYes')}</button><button type="button" data-bt="✕" class="on">${t('bentoNo')}</button></div>
     <label>${t('expense')}</label><div class="row"><select id="r_xt"><option value="">${t('ex_なし')}</option>${['駐車場代', '高速代', 'ガソリン代', '材料費', 'その他'].map(x => `<option value="${x}">${t('ex_' + x)}</option>`).join('')}</select>
     <input type="number" id="r_xa" placeholder="${t('amountPh')}" inputmode="numeric"></div>
@@ -666,7 +673,7 @@ async function viewReport() {
       <div><label>区分</label><select id="rf_t"><option value="">すべて</option><option ${RF.type === '現場' ? 'selected' : ''}>現場</option><option ${RF.type === '加工' ? 'selected' : ''}>加工</option></select></div></div>
       <p class="muted" style="margin:0 0 6px">${list.length}件 / 行の「編集」から日付・作業員・案件・時間・残業・弁当・内容・経費を直せます(削除も可)。</p>` : ''}
     <div class="scroll"><table><tr>${anyEd ? '<th></th>' : ''}<th>${t('th_date')}</th><th>${t('th_author')}</th><th>${t('th_type')}</th><th>${t('site')}</th><th>${t('th_time')}</th><th>${t('th_ot')}</th><th>${t('bento')}</th><th>${t('content')}</th><th class="n">${t('expense')}</th></tr>
-    ${list.map(r => `<tr>${anyEd ? `<td>${r.canEdit ? `<button class="btn out sm" data-re="${esc(r.id)}">${t('editBtn')}</button>` : ''}</td>` : ''}<td>${esc(r.date)}</td><td>${esc(r.name)}${r.submittedBy ? `<br><span class="muted" style="font-size:11px">${esc(t('proxyBy', { n: r.submittedBy }))}</span>` : ''}${r.editedBy ? `<br><span style="font-size:11px;color:#b45309">${t('editedMark')}:${esc(r.editedBy)} ${esc((r.editedAt || '').slice(5))}</span>` : ''}</td><td><span class="pill ${r.workType === '加工' ? 'blue' : ''}">${esc(t('wt_' + (r.workType || '現場')))}</span></td><td>${esc(r.siteName)}</td><td>${esc(r.start)}-${esc(r.end)}</td><td>${r.otHours ? t('otNormal') + ' ' + esc(r.otHours) + 'h' : ''}${r.otHours && r.nightHours ? '<br>' : ''}${r.nightHours ? t('otNight') + ' ' + esc(r.nightHours) + 'h' : ''}</td><td style="text-align:center">${esc(r.bento || '')}</td><td style="white-space:normal;min-width:180px">${esc(r.content)}</td><td class="n">${r.expenseAmount ? esc(t('ex_' + r.expenseType)) + ' ' + yen(r.expenseAmount) : ''}</td></tr>`).join('') || `<tr><td colspan="${anyEd ? 10 : 9}" class="muted">${t('none')}</td></tr>`}
+    ${list.map(r => `<tr>${anyEd ? `<td>${r.canEdit ? `<button class="btn out sm" data-re="${esc(r.id)}">${t('editBtn')}</button>` : ''}</td>` : ''}<td>${esc(r.date)}</td><td>${esc(r.name)}${r.submittedBy ? `<br><span class="muted" style="font-size:11px">${esc(t('proxyBy', { n: r.submittedBy }))}</span>` : ''}${r.editedBy ? `<br><span style="font-size:11px;color:#b45309">${t('editedMark')}:${esc(r.editedBy)} ${esc((r.editedAt || '').slice(5))}</span>` : ''}</td><td><span class="pill ${r.workType === '加工' ? 'blue' : ''}">${esc(t('wt_' + (r.workType || '現場')))}</span></td><td>${esc(r.siteName)}</td><td>${esc(r.start)}-${esc(r.end)}</td><td>${r.otHours ? t('otNormal') + ' ' + esc(r.otHours) + 'h' : ''}${r.otHours && r.nightHours ? '<br>' : ''}${r.nightHours ? t('otNight') + ' ' + esc(r.nightHours) + 'h' : ''}</td><td style="text-align:center">${esc(r.bento || '')}</td><td style="white-space:normal;min-width:110px">${esc(wkLabel(r.content))}</td><td class="n">${r.expenseAmount ? esc(t('ex_' + r.expenseType)) + ' ' + yen(r.expenseAmount) : ''}</td></tr>`).join('') || `<tr><td colspan="${anyEd ? 10 : 9}" class="muted">${t('none')}</td></tr>`}
     </table></div></div>`;
   document.querySelectorAll('[data-wt]').forEach(b => b.onclick = () => document.querySelectorAll('[data-wt]').forEach(x => x.classList.toggle('on', x === b)));
   document.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => document.querySelectorAll('[data-bt]').forEach(x => x.classList.toggle('on', x === b)));
@@ -712,6 +719,12 @@ async function viewReport() {
   });
 }
 
+// 作業内容(プルダウン)。保存する値は日本語、表示は各言語
+const WORKS = ['取付', '解体', '現説', '加工', '移動', '教育'];
+const wkLabel = v => (WORKS.indexOf(v) >= 0 ? t('wk_' + v) : v);
+const workOptions = cur => `<option value="">${t('wkSelect')}</option>` + WORKS.map(w => `<option value="${w}" ${w === cur ? 'selected' : ''}>${t('wk_' + w)}</option>`).join('')
+  + (cur && WORKS.indexOf(cur) < 0 ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : ''); // 以前の自由入力の内容も消さずに残す
+
 // 日報の修正(管理者・事務)
 function reportEdit(r) {
   const H = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 9, 10, 11, 12];
@@ -728,7 +741,7 @@ function reportEdit(r) {
     <div class="row"><div><label>${t('startLbl')}</label><input type="time" id="e_s" value="${esc(r.start)}"></div><div><label>${t('endLbl')}</label><input type="time" id="e_e" value="${esc(r.end)}"></div></div>
     <div class="row"><div><label>${t('ot')}</label><select id="e_ot">${hopt(r.otHours)}</select></div><div><label>${t('nightShort')}</label><select id="e_nt">${hopt(r.nightHours)}</select></div>
       <div><label>${t('bento')}</label><select id="e_bt"><option value="✕" ${r.bento !== '○' ? 'selected' : ''}>${t('bentoNo')}</option><option value="○" ${r.bento === '○' ? 'selected' : ''}>${t('bentoYes')}</option></select></div></div>
-    <label>${t('content')}</label><textarea id="e_c">${esc(r.content)}</textarea>
+    <label>${t('content')}</label><select id="e_c">${workOptions(r.content)}</select>
     <div class="row"><div><label>${t('expense')}</label><select id="e_xt"><option value="">${t('ex_なし')}</option>${XT.map(x => `<option value="${x}" ${x === r.expenseType ? 'selected' : ''}>${t('ex_' + x)}</option>`).join('')}</select></div>
       <div><label>${t('amountLbl')}</label><input type="number" id="e_xa" value="${esc(r.expenseAmount || '')}" inputmode="numeric"></div></div>
     <p class="muted">${t('editNote')}</p>
