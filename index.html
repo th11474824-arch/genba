@@ -120,6 +120,9 @@
     @page{size:A4;margin:12mm}
   }
   .linkbtn{border:0;background:none;color:var(--red);font-size:12px;padding:4px 0 0;cursor:pointer;text-decoration:underline}
+  .wgrp{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
+  .wgh{display:flex;align-items:center;gap:8px;margin-bottom:6px}.wgh .wga{margin-left:auto;padding:4px 10px}
+  [hidden]{display:none!important}
   .brow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
   .brow .seg button{padding:6px 12px;font-size:13px}
   tr.cogrp td{background:var(--g2);font-weight:700;color:var(--g);padding:6px 10px}
@@ -272,6 +275,9 @@ var D = {
   ex_その他: ['その他', 'Other', 'Khác', 'Lainnya', 'Iba pa'],
   amountPh: ['金額(円・税抜)', 'Amount (yen, excl. tax)', 'Số tiền (yên, chưa thuế)', 'Jumlah (yen, blm pajak)', 'Halaga (yen, walang buwis)'],
   workersLbl: ['一緒に作業した人(選んだ人の日報もまとめて提出されます)', 'People who worked with you (their reports are submitted too)', 'Người làm cùng (báo cáo của họ cũng được gửi)', 'Rekan kerja (laporan mereka juga dikirim)', 'Mga kasama (isusumite rin ang kanilang ulat)'],
+  coNone: ['所属会社なし', 'No company', 'Không có công ty', 'Tanpa perusahaan', 'Walang kumpanya'],
+  coAll: ['全員', 'All', 'Tất cả', 'Semua', 'Lahat'],
+  findName: ['名前で探す', 'Search by name', 'Tìm theo tên', 'Cari nama', 'Hanapin ang pangalan'],
   noOthers: ['他の作業員がいません', 'No other workers', 'Không có công nhân khác', 'Tidak ada pekerja lain', 'Walang ibang manggagawa'],
   selAll: ['全員選択', 'Select all', 'Chọn tất cả', 'Pilih semua', 'Piliin lahat'],
   selNone: ['選択解除', 'Clear', 'Bỏ chọn', 'Hapus pilihan', 'Alisin'],
@@ -436,7 +442,7 @@ async function run(fn) { try { return await fn(); } catch (e) { toast(tErr(e.mes
     S.pre = {};
     pre.forEach(([a, p]) => { const pr = api(a, p); pr.catch(() => {}); S.pre[a + '|' + JSON.stringify(p)] = pr; });
     const b = await bootP;
-    S.me = b.me; S.sites = b.sites || []; S.members = b.members || [];
+    S.me = b.me; S.sites = b.sites || []; S.members = b.members || []; S.companyOrder = b.companyOrder || [];
     // 言語:リッチメニューから ?lang= 付きで開いた・LINEの言語と保存が違う → サーバーに保存してLINEメニューも切替
     const want = pickLang(S.me.lang);
     applyLang(want);
@@ -658,7 +664,8 @@ async function viewReport() {
     <label>${t('expense')}</label><div class="row"><select id="r_xt"><option value="">${t('ex_なし')}</option>${['駐車場代', '高速代', 'ガソリン代', '材料費', 'その他'].map(x => `<option value="${x}">${t('ex_' + x)}</option>`).join('')}</select>
     <input type="number" id="r_xa" placeholder="${t('amountPh')}" inputmode="numeric"></div>
     ${S.me.can.proxy ? `<label>${t('workersLbl')}</label>
-      <div class="chips" id="r_workers">${S.members.filter(u => u.userId !== S.me.userId).map(u => `<label><input type="checkbox" value="${esc(u.userId)}">${esc(u.name)}</label>`).join('') || `<span class="muted">${t('noOthers')}</span>`}</div>
+      <input id="r_find" placeholder="🔍 ${t('findName')}" style="margin-bottom:6px">
+      <div id="r_workers">${workerGroups() || `<span class="muted">${t('noOthers')}</span>`}</div>
       <div class="row" style="margin-top:6px"><button class="btn out sm" id="r_all" type="button">${t('selAll')}</button><button class="btn out sm" id="r_none" type="button">${t('selNone')}</button></div>
       <div class="chips" style="margin-top:8px"><label><input type="checkbox" id="r_self" checked>${t('selfToo')}</label></div>
       <div id="r_bwrap" style="display:none;margin-top:12px"><div class="calhead" style="margin:0"><label style="margin:0">${t('bentoEach')}</label>
@@ -689,7 +696,7 @@ async function viewReport() {
     if (!$('#r_workers')) return;
     const ids = []; today.schedules.filter(s => s.siteId === $('#r_site').value).forEach(s => (s.assignees || []).forEach(id => ids.push(id)));
     document.querySelectorAll('#r_workers input').forEach(c => { c.checked = ids.indexOf(c.value) >= 0; });
-    drawBento();
+    drawBento(); grpCount();
   };
   // 代理提出の弁当(一人ずつ ○/✕。初期値は ✕)
   const bmap = {};
@@ -701,13 +708,31 @@ async function viewReport() {
       return `<div class="brow"><span>${esc(nm)}</span><div class="seg" style="margin:0"><button type="button" data-bu="${esc(c.value)}" data-bv="○" class="${v === '○' ? 'on' : ''}">${t('bentoYes')}</button><button type="button" data-bu="${esc(c.value)}" data-bv="✕" class="${v === '✕' ? 'on' : ''}">${t('bentoNo')}</button></div></div>`; }).join('');
     document.querySelectorAll('[data-bu]').forEach(b => b.onclick = () => { bmap[b.dataset.bu] = b.dataset.bv; drawBento(); });
   }
+  function grpCount() {
+    document.querySelectorAll('#r_workers .wgrp').forEach(g => {
+      const all = g.querySelectorAll('input'), on = g.querySelectorAll('input:checked');
+      g.querySelector('.wgc').textContent = `${on.length}/${all.length}`;
+    });
+  }
   if ($('#r_workers')) {
-    document.querySelectorAll('#r_workers input').forEach(c => c.addEventListener('change', drawBento));
+    document.querySelectorAll('#r_workers input').forEach(c => c.addEventListener('change', () => { drawBento(); grpCount(); }));
+    document.querySelectorAll('#r_workers .wga').forEach(b => b.onclick = () => {
+      const ins = [...b.closest('.wgrp').querySelectorAll('label:not([hidden]) input')], allOn = ins.every(i => i.checked);
+      ins.forEach(i => { i.checked = !allOn; }); drawBento(); grpCount();
+    });
+    $('#r_find').oninput = e => {
+      const q = e.target.value.replace(/[\s\u3000]/g, '').toLowerCase();
+      document.querySelectorAll('#r_workers .wgrp').forEach(g => {
+        let n = 0; g.querySelectorAll('label').forEach(l => { const hit = !q || l.dataset.nm.replace(/[\s\u3000]/g, '').toLowerCase().indexOf(q) >= 0; l.hidden = !hit; if (hit) n++; });
+        g.hidden = !n;
+      });
+    };
+    grpCount();
     $('#rb_all').onclick = () => { document.querySelectorAll('#r_workers input:checked').forEach(c => { bmap[c.value] = '○'; }); drawBento(); };
     $('#rb_none').onclick = () => { document.querySelectorAll('#r_workers input:checked').forEach(c => { bmap[c.value] = '✕'; }); drawBento(); };
     $('#r_site').onchange = preset; preset();
-    $('#r_all').onclick = () => { document.querySelectorAll('#r_workers input').forEach(c => { c.checked = true; }); drawBento(); };
-    $('#r_none').onclick = () => { document.querySelectorAll('#r_workers input').forEach(c => { c.checked = false; }); drawBento(); };
+    $('#r_all').onclick = () => { document.querySelectorAll('#r_workers input').forEach(c => { c.checked = true; }); drawBento(); grpCount(); };
+    $('#r_none').onclick = () => { document.querySelectorAll('#r_workers input').forEach(c => { c.checked = false; }); drawBento(); grpCount(); };
   }
   $('#r_save').onclick = () => run(async () => {
     const workerIds = [...document.querySelectorAll('#r_workers input:checked')].map(c => c.value);
@@ -717,6 +742,20 @@ async function viewReport() {
     toast(t('submitted', { n: r.count, t: t('wt_' + document.querySelector('[data-wt].on').dataset.wt) }) + (r.skipped.length ? t('skipped', { s: r.skipped.join(', ') }) : ''));
     viewReport();
   });
+}
+
+// 一緒に作業した人:所属会社ごとにまとめて表示(会社の順番は「所属会社」シートの順、所属なしは最後)
+function workerGroups() {
+  const ms = S.members.filter(u => u.userId !== S.me.userId);
+  if (!ms.length) return '';
+  const order = S.companyOrder || [];
+  const cos = [...new Set(ms.map(u => u.company || ''))].sort((a, b) => {
+    const ra = a ? (order.indexOf(a) >= 0 ? order.indexOf(a) : 900) : 999, rb = b ? (order.indexOf(b) >= 0 ? order.indexOf(b) : 900) : 999;
+    return ra - rb || (a < b ? -1 : 1);
+  });
+  return cos.map(c => { const us = ms.filter(u => (u.company || '') === c);
+    return `<div class="wgrp" data-co="${esc(c)}"><div class="wgh"><b>${esc(c || t('coNone'))}</b> <span class="muted wgc"></span><button type="button" class="btn out sm wga">${t('coAll')}</button></div>
+      <div class="chips">${us.map(u => `<label data-nm="${esc(u.name)}"><input type="checkbox" value="${esc(u.userId)}">${esc(u.name)}</label>`).join('')}</div></div>`; }).join('');
 }
 
 // 作業内容(プルダウン)。保存する値は日本語、表示は各言語
@@ -1119,7 +1158,7 @@ async function viewAdmin() {
       $('#u_save').onclick = () => run(async () => {
         const co = $('#u_co').value === '__new' ? $('#u_co_new').value.trim() : $('#u_co').value;
         const list = await api('addUser', { name: $('#u_name').value, role: $('#u_role').value, dailyWage: $('#u_wage').value, empCode: $('#u_ec').value, company: co });
-        S.members = list.filter(u => ['admin', 'office', 'foreman', 'worker'].indexOf(u.role) >= 0).map(u => ({ userId: u.userId, name: u.name }));
+        S.members = list.filter(u => ['admin', 'office', 'foreman', 'worker'].indexOf(u.role) >= 0).map(u => ({ userId: u.userId, name: u.name, company: u.company || '' }));
         closeModal(); toast('追加しました'); viewAdmin();
       });
     };
@@ -1154,7 +1193,7 @@ async function viewAdmin() {
       const u = users.find(x => x.userId === b.dataset.del);
       const rc = await api('userRecords', { userId: u.userId });
       const has = rc.attendance + rc.reports + rc.advances > 0;
-      const done = list => { S.members = list.filter(x => ['admin', 'office', 'foreman', 'worker'].indexOf(x.role) >= 0).map(x => ({ userId: x.userId, name: x.name })); closeModal(); viewAdmin(); };
+      const done = list => { S.members = list.filter(x => ['admin', 'office', 'foreman', 'worker'].indexOf(x.role) >= 0).map(x => ({ userId: x.userId, name: x.name, company: x.company || '' })); closeModal(); viewAdmin(); };
       modal(`<h2>「${esc(u.name)}」を削除</h2>
         ${has ? `<p>この人には次の記録があります。</p>
           <table>${rc.attendance ? `<tr><td>過去の打刻</td><td class="n">${rc.attendance}件</td></tr>` : ""}<tr><td>日報</td><td class="n">${rc.reports}件</td></tr><tr><td>前払い</td><td class="n">${rc.advances}件</td></tr><tr><td>担当している予定</td><td class="n">${rc.schedules}件</td></tr></table>
@@ -1179,7 +1218,7 @@ async function viewAdmin() {
     }));
     const doLink = (manualId, lineId) => run(async () => {
       const list = await api('linkUser', { manualId: manualId, lineId: lineId });
-      S.members = list.filter(u => ['admin', 'office', 'foreman', 'worker'].indexOf(u.role) >= 0).map(u => ({ userId: u.userId, name: u.name }));
+      S.members = list.filter(u => ['admin', 'office', 'foreman', 'worker'].indexOf(u.role) >= 0).map(u => ({ userId: u.userId, name: u.name, company: u.company || '' }));
       closeModal(); toast('紐付けました'); viewAdmin();
     });
     document.querySelectorAll('[data-same]').forEach(b => b.onclick = () => {
