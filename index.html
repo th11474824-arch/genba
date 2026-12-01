@@ -733,7 +733,7 @@ function scheduleForm(e) {
 // ---------- 日報 ----------
 async function viewReport() {
   const month = S.repMonth || ym(new Date());
-  const [today0, all0] = await Promise.all([run(() => api('today')), run(() => api('reports', { month }))]);
+  const [today0, all0, offs0] = await Promise.all([run(() => api('today')), run(() => api('reports', { month })), run(() => api('offs', { month }))]);
   const today = today0 || { records: [], schedules: [] };
   const sc0 = today.schedules[0] || {};
   const att = { siteId: sc0.siteId, clockIn: (sc0.start || '').slice(11, 16) || '08:00', clockOut: (sc0.end || '').slice(11, 16) || '17:00' };
@@ -744,9 +744,14 @@ async function viewReport() {
   // 管理者・事務:絞り込みと編集
   const RF = S.repF || (S.repF = { user: '', site: '', type: '' });
   const canEd = S.me.can.edit; // 絞り込みは管理者・事務
-  const anyEd = all.some(r => r.canEdit);
-  const list = canEd ? all.filter(r => (!RF.user || r.userId === RF.user) && (!RF.site || r.siteId === RF.site) && (!RF.type || (r.workType || '現場') === RF.type)) : all;
-  const fUsers = [...new Map(all.map(r => [r.userId, r.name])).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
+  const anyEd = all.some(r => r.canEdit), anyEd2 = anyEd || (offs0 || []).some(o => o.userId === S.me.userId || S.me.can.proxy || S.me.can.edit);
+  const repL = canEd ? all.filter(r => (!RF.user || r.userId === RF.user) && (!RF.site || r.siteId === RF.site) && (!RF.type || (r.workType || '現場') === RF.type)) : all;
+  // 休みも一覧に混ぜて表示(区分「休み」で休みだけに絞れる)
+  const offs = (offs0 || []).map(o => Object.assign({ _off: 1, canCancel: o.userId === S.me.userId || S.me.can.proxy || S.me.can.edit }, o));
+  const offL = canEd ? offs.filter(o => (!RF.user || o.userId === RF.user) && !RF.site && (!RF.type || RF.type === '休み')) : offs;
+  const list = (RF.type === '休み' && canEd ? [] : repL).concat(offL).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  const offRow = o => `<tr style="background:#f1f5f9">${anyEd2 ? `<td>${o.canCancel ? `<button class="btn out sm" data-oc="${esc(o.date)}|${esc(o.userId)}">取消</button>` : ''}</td>` : ''}<td>${esc(o.date)}</td><td>${esc(o.name)}${o.createdBy ? `<br><span class="muted" style="font-size:11px">登録:${esc(o.createdBy)}</span>` : ''}</td><td><span class="pill gray">🌙 ${esc(o.reason || '休み')}</span></td><td class="muted">—</td><td></td><td></td><td></td><td class="muted">休み</td><td></td></tr>`;
+  const fUsers = [...new Map(all.map(r => [r.userId, r.name]).concat((offs0 || []).map(o => [o.userId, o.name]))).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
   const fSites = [...new Map(all.map(r => [r.siteId, r.siteName])).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
   $('#view').innerHTML = `<div class="card"><div class="calhead"><h2 style="margin:0">${t('repTitle')}</h2><button class="btn out sm" id="offReg">🌙 休みの登録</button></div>
     <label>${t('repDate')} *</label><input type="date" id="r_date" value="${ymd(new Date())}">
@@ -772,10 +777,10 @@ async function viewReport() {
     ${canEd ? `<div class="row" style="flex-wrap:wrap;margin-bottom:8px">
       <div><label>作業員</label><select id="rf_u"><option value="">全員</option>${fUsers.map(([id, n]) => `<option value="${esc(id)}" ${id === RF.user ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
       <div><label>案件</label><select id="rf_s"><option value="">すべて</option>${fSites.map(([id, n]) => `<option value="${esc(id)}" ${id === RF.site ? 'selected' : ''}>${esc(n || '(削除された案件)')}</option>`).join('')}</select></div>
-      <div><label>区分</label><select id="rf_t"><option value="">すべて</option>${WTYPES.map(w => `<option ${RF.type === w ? 'selected' : ''}>${w}</option>`).join('')}</select></div></div>
+      <div><label>区分</label><select id="rf_t"><option value="">すべて</option>${WTYPES.concat(['休み']).map(w => `<option ${RF.type === w ? 'selected' : ''}>${w}</option>`).join('')}</select></div></div>
       <p class="muted" style="margin:0 0 6px">${list.length}件 / 行の「編集」から日付・作業員・案件・時間・残業・弁当・内容・経費を直せます(削除も可)。</p>` : ''}
-    <div class="scroll"><table><tr>${anyEd ? '<th></th>' : ''}<th>${t('th_date')}</th><th>${t('th_author')}</th><th>${t('th_type')}</th><th>${t('site')}</th><th>${t('th_time')}</th><th>${t('th_ot')}</th><th>${t('bento')}</th><th>${t('content')}</th><th class="n">${t('expense')}</th></tr>
-    ${list.map(r => `<tr>${anyEd ? `<td>${r.canEdit ? `<button class="btn out sm" data-re="${esc(r.id)}">${t('editBtn')}</button>` : ''}</td>` : ''}<td>${esc(r.date)}</td><td>${esc(r.name)}${r.submittedBy ? `<br><span class="muted" style="font-size:11px">${esc(t('proxyBy', { n: r.submittedBy }))}</span>` : ''}${r.editedBy ? `<br><span style="font-size:11px;color:#b45309">${t('editedMark')}:${esc(r.editedBy)} ${esc((r.editedAt || '').slice(5))}</span>` : ''}</td><td><span class="pill ${wtPill(r.workType)}">${esc(t('wt_' + (r.workType || '現場')))}</span></td><td>${esc(r.siteName)}</td><td>${esc(r.start)}-${esc(r.end)}</td><td>${r.otHours ? t('otNormal') + ' ' + esc(r.otHours) + 'h' : ''}${r.otHours && r.nightHours ? '<br>' : ''}${r.nightHours ? t('otNight') + ' ' + esc(r.nightHours) + 'h' : ''}</td><td style="text-align:center">${esc(r.bento || '')}</td><td style="white-space:normal;min-width:110px">${esc(wkLabel(r.content))}</td><td class="n">${r.expenseAmount ? esc(t('ex_' + r.expenseType)) + ' ' + yen(r.expenseAmount) : ''}</td></tr>`).join('') || `<tr><td colspan="${anyEd ? 10 : 9}" class="muted">${t('none')}</td></tr>`}
+    <div class="scroll"><table><tr>${anyEd2 ? '<th></th>' : ''}<th>${t('th_date')}</th><th>${t('th_author')}</th><th>${t('th_type')}</th><th>${t('site')}</th><th>${t('th_time')}</th><th>${t('th_ot')}</th><th>${t('bento')}</th><th>${t('content')}</th><th class="n">${t('expense')}</th></tr>
+    ${list.map(r => r._off ? offRow(r) : `<tr>${anyEd2 ? `<td>${r.canEdit ? `<button class="btn out sm" data-re="${esc(r.id)}">${t('editBtn')}</button>` : ''}</td>` : ''}<td>${esc(r.date)}</td><td>${esc(r.name)}${r.submittedBy ? `<br><span class="muted" style="font-size:11px">${esc(t('proxyBy', { n: r.submittedBy }))}</span>` : ''}${r.editedBy ? `<br><span style="font-size:11px;color:#b45309">${t('editedMark')}:${esc(r.editedBy)} ${esc((r.editedAt || '').slice(5))}</span>` : ''}</td><td><span class="pill ${wtPill(r.workType)}">${esc(t('wt_' + (r.workType || '現場')))}</span></td><td>${esc(r.siteName)}</td><td>${esc(r.start)}-${esc(r.end)}</td><td>${r.otHours ? t('otNormal') + ' ' + esc(r.otHours) + 'h' : ''}${r.otHours && r.nightHours ? '<br>' : ''}${r.nightHours ? t('otNight') + ' ' + esc(r.nightHours) + 'h' : ''}</td><td style="text-align:center">${esc(r.bento || '')}</td><td style="white-space:normal;min-width:110px">${esc(wkLabel(r.content))}</td><td class="n">${r.expenseAmount ? esc(t('ex_' + r.expenseType)) + ' ' + yen(r.expenseAmount) : ''}</td></tr>`).join('') || `<tr><td colspan="${anyEd2 ? 10 : 9}" class="muted">${t('none')}</td></tr>`}
     </table></div></div>`;
   document.querySelectorAll('[data-wt]').forEach(b => b.onclick = () => document.querySelectorAll('[data-wt]').forEach(x => x.classList.toggle('on', x === b)));
   document.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => document.querySelectorAll('[data-bt]').forEach(x => x.classList.toggle('on', x === b)));
@@ -788,6 +793,8 @@ async function viewReport() {
     $('#rf_t').onchange = e => { RF.type = e.target.value; viewReport(); };
   }
   document.querySelectorAll('[data-re]').forEach(b => b.onclick = () => reportEdit(all.find(r => r.id === b.dataset.re)));
+  document.querySelectorAll('[data-oc]').forEach(b => b.onclick = () => { const [d, u] = b.dataset.oc.split('|');
+    if (confirm(d + ' の休みを取り消しますか？')) run(async () => { await api('setOff', { date: d, userIds: [u], cancel: true }); toast('休みを取り消しました'); viewReport(); }); });
   // 代理提出:選んだ現場の「今日の予定」の担当者を自動でチェック
   const preset = () => {
     if (!$('#r_workers')) return;
@@ -875,7 +882,7 @@ async function offForm(date, sch) {
     let res = { done: [], skipped: [] };
     if (on.length) res = await api('setOff', { date: d, userIds: on, reason: $('#of_rs').value });
     if (off.length) await api('setOff', { date: d, userIds: off, cancel: true });
-    closeModal(); toast(`休みを登録しました(${res.done.length}人)` + (res.skipped.length ? ' / 登録できなかった人:' + res.skipped.join('、') : '') + (off.length ? ` / 取消 ${off.length}人` : ''));
+    closeModal(); toast(`休みを登録しました(${res.done.length}人)` + (res.skipped.length ? ' / 登録できなかった人:' + res.skipped.join('、') : '') + (off.length ? ` / 取消 ${off.length}人` : '')); if (S.tab === 'report') viewReport();
   });
 }
 
