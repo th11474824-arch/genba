@@ -1187,9 +1187,18 @@ async function viewAdmin() {
   const coSel = (val, attr) => `<select ${attr} style="width:auto;min-width:120px"><option value="">(未設定)</option>${comps.map(c => `<option ${c.name === val ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}${val && coOrder.indexOf(val) < 0 ? `<option selected>${esc(val)}</option>` : ''}<option value="__new">+ 新しい会社を追加…</option></select>`;
   let lastCo = null;
   const groupRow = u => { const c = u.company || ''; if (c === lastCo) return ''; lastCo = c; const n = shown.filter(x => (x.company || '') === c).length; return `<tr class="cogrp"><td colspan="7">${esc(c || '所属会社 未設定')}<span class="muted">(${n}人)</span></td></tr>`; };
+  // 案件一覧:元請ごとにまとめて表示。元請のボタンで絞り込み
+  const SF = S.siteF || (S.siteF = { client: null, done: true });
+  const clAll = [...new Set(S.sites.map(x => x.client || ''))].sort((a, b) => (!a) - (!b) || a.localeCompare(b, 'ja'));
+  const siteGroups = () => clAll.filter(c => SF.client == null || c === SF.client).map(c => {
+    const ss = S.sites.filter(x => (x.client || '') === c && (SF.done || x.status !== '完了')).sort((a, b) => (a.status === '完了') - (b.status === '完了') || a.name.localeCompare(b.name, 'ja'));
+    return { client: c, color: (ss[0] || S.sites.find(x => (x.client || '') === c) || {}).color || '#3b82f6', sites: ss };
+  }).filter(g => g.sites.length);
   $('#view').innerHTML = `<div class="card"><div class="calhead"><h2 style="margin:0">案件一覧</h2><button class="btn sm" id="sadd">+ 案件を作成</button></div>
+    <div class="cpk-cl" style="margin:4px 0 8px"><button type="button" data-sf="__all" class="${SF.client == null ? 'on' : ''}" style="--c:#2e6b4f"><i></i>すべて<small>${S.sites.length}</small></button>${clAll.map(c => { const ss = S.sites.filter(x => (x.client || '') === c); return `<button type="button" data-sf="${esc(c)}" class="${SF.client === c ? 'on' : ''}" style="--c:${esc((ss[0] || {}).color || '#3b82f6')}"><i></i>${esc(c || '元請なし')}<small>${ss.length}</small></button>`; }).join('')}</div>
+    <label style="display:flex;gap:6px;align-items:center;margin:0 0 6px;color:var(--txt)"><input type="checkbox" id="sf_done" style="width:auto" ${SF.done ? 'checked' : ''}>完了した案件も表示</label>
     <div class="scroll"><table><tr><th>色</th><th>案件名</th><th>元請</th><th>区分</th><th>住所</th><th>状態</th><th></th></tr>
-    ${S.sites.map(s => `<tr><td><span class="sw" style="background:${esc(s.color)}"></span></td><td>${esc(s.name)}</td><td>${esc(s.client)}</td><td>${esc(s.contractType || '請負')}${s.contractType === '常用' && s.unitPrice ? '<br><span class="muted">' + num(s.unitPrice) + '円/人工</span>' : ''}</td><td>${esc(s.address)}</td><td>${esc(s.status)}</td><td><button class="btn out sm" data-s="${esc(s.siteId)}">編集</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">まだありません</td></tr>'}
+    ${siteGroups().map(g => `<tr class="cogrp"><td colspan="7"><span class="sw" style="background:${esc(g.color)};vertical-align:-2px"></span> ${esc(g.client || '元請なし')}<span class="muted">(${g.sites.length}件)</span></td></tr>` + g.sites.map(s => `<tr><td><span class="sw" style="background:${esc(s.color)}"></span></td><td>${esc(s.name)}</td><td>${esc(s.client)}</td><td>${esc(s.contractType || '請負')}${s.contractType === '常用' && s.unitPrice ? '<br><span class="muted">' + num(s.unitPrice) + '円/人工</span>' : ''}</td><td>${esc(s.address)}</td><td>${esc(s.status)}</td><td><button class="btn out sm" data-s="${esc(s.siteId)}">編集</button></td></tr>`).join('')).join('') || '<tr><td colspan="7" class="muted">該当する案件はありません</td></tr>'}
     </table></div></div>
     <div class="card"><div class="calhead"><h2 style="margin:0">元請と色</h2><button class="btn sm" id="cadd">+ 元請を追加</button></div>
       <p class="muted">案件の色は元請ごとに統一されます。色を変えると、その元請の全案件(カレンダー・出勤簿・原価表)の色が変わります。新しい元請は自動で色が付きます。</p>
@@ -1218,6 +1227,8 @@ async function viewAdmin() {
       <p class="muted">日当は原価管理の「労務費」(日報がある日 × 日当)に使います。職人本人には表示されません。給料らくだ社員コードは、給料らくだの「社員No.」と同じ番号を入れます(KINTAI6.CSVで使います)。</p>
       <h3>権限でできること</h3>
       <p class="muted">管理者:すべて / 事務:管理者の付け外し以外すべて(案件・予定の編集、集計、お金・原価、ユーザーの承認・日当) / 職長:全員の予定と日報を閲覧、日報(まとめて提出) / 職人:自分の予定・日報・記録・前払いのみ / 停止:利用不可</p></div>` : ''}`;
+  document.querySelectorAll('[data-sf]').forEach(b => b.onclick = () => { SF.client = b.dataset.sf === '__all' ? null : (SF.client === b.dataset.sf ? null : b.dataset.sf); viewAdmin(); });
+  $('#sf_done').onchange = e => { SF.done = e.target.checked; viewAdmin(); };
   $('#sadd').onclick = () => siteForm({});
   document.querySelectorAll('[data-cc]').forEach(inp => inp.onchange = () => run(async () => { await api('saveClient', { name: inp.dataset.cc, color: inp.value }); toast('色を変更しました'); viewAdmin(); }));
   $('#cadd').onclick = () => {
