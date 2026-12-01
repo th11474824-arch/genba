@@ -120,6 +120,17 @@
     @page{size:A4;margin:12mm}
   }
   .linkbtn{border:0;background:none;color:var(--red);font-size:12px;padding:4px 0 0;cursor:pointer;text-decoration:underline}
+  .cpk{margin-bottom:6px}
+  .cpk-now{font-weight:700;font-size:15px;padding:8px 12px;border-radius:10px;background:var(--g2);color:var(--g);margin-bottom:8px}.cpk-now small{font-weight:400;color:var(--sub);margin-left:4px}
+  .cpk-now.none{background:#fff7e6;color:#b45309}
+  .cpk-cl{display:flex;flex-wrap:wrap;gap:6px}
+  .cpk-cl button{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700;color:var(--txt);cursor:pointer}
+  .cpk-cl button i{width:10px;height:10px;border-radius:50%;background:var(--c)}
+  .cpk-cl button small{color:var(--sub);font-weight:400}
+  .cpk-cl button.on{border-color:var(--c);background:color-mix(in srgb,var(--c) 12%,#fff)}
+  .cpk-st{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding:8px;background:var(--g2);border-radius:10px}
+  .cpk-st button{border:1.5px solid var(--line);background:#fff;border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer;color:var(--txt)}
+  .cpk-st button.on{border-color:var(--g);background:var(--g);color:#fff;font-weight:700}
   .wgrp{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px}
   .wgh{display:flex;align-items:center;gap:8px;margin-bottom:6px}.wgh .wga{margin-left:auto;padding:4px 10px}
   [hidden]{display:none!important}
@@ -277,6 +288,9 @@ var D = {
   ex_その他: ['その他', 'Other', 'Khác', 'Lainnya', 'Iba pa'],
   amountPh: ['金額(円・税抜)', 'Amount (yen, excl. tax)', 'Số tiền (yên, chưa thuế)', 'Jumlah (yen, blm pajak)', 'Halaga (yen, walang buwis)'],
   workersLbl: ['一緒に作業した人(選んだ人の日報もまとめて提出されます)', 'People who worked with you (their reports are submitted too)', 'Người làm cùng (báo cáo của họ cũng được gửi)', 'Rekan kerja (laporan mereka juga dikirim)', 'Mga kasama (isusumite rin ang kanilang ulat)'],
+  recentSites: ['最近使った案件', 'Recently used', 'Dùng gần đây', 'Baru dipakai', 'Kamakailang ginamit'],
+  noClient: ['元請なし', 'No client', 'Không có nhà thầu', 'Tanpa kontraktor', 'Walang kontratista'],
+  findSite: ['案件を探す(現場名・元請・住所)', 'Search site (name, client, address)', 'Tìm công trình (tên, nhà thầu, địa chỉ)', 'Cari proyek (nama, kontraktor, alamat)', 'Hanapin ang site (pangalan, kontratista, address)'],
   coNone: ['所属会社なし', 'No company', 'Không có công ty', 'Tanpa perusahaan', 'Walang kumpanya'],
   coAll: ['全員', 'All', 'Tất cả', 'Semua', 'Lahat'],
   findName: ['名前で探す', 'Search by name', 'Tìm theo tên', 'Cari nama', 'Hanapin ang pangalan'],
@@ -514,8 +528,70 @@ function show(tab) {
   $('#view').innerHTML = `<div class="card">${t('loading')}</div>`;
   ({ home: viewHome, cal: viewCal, report: viewReport, mine: viewMine, advance: viewAdvance, agg: viewAgg, money: viewMoney, admin: viewAdmin })[tab]();
 }
-const siteOptions = (sel, includeDone) => S.sites.filter(s => includeDone || s.status !== '完了')
-  .map(s => `<option value="${esc(s.siteId)}" ${s.siteId === sel ? 'selected' : ''}>${esc(s.name)}${s.client ? '(' + esc(s.client) + ')' : ''}</option>`).join('');
+// 案件の選択肢:今日の予定 → 最近使った案件 → 元請ごと(五十音順)にまとめる。q で絞り込み
+const siteKey = v => String(v || '').replace(/[\s\u3000]/g, '').toLowerCase();
+function siteOptions(sel, includeDone, o) {
+  o = o || {};
+  const q = siteKey(o.q);
+  const hit = s => !q || siteKey(s.name + ' ' + (s.client || '') + ' ' + (s.address || '')).indexOf(q) >= 0;
+  const list = S.sites.filter(s => (includeDone || s.status !== '完了' || s.siteId === sel) && hit(s));
+  const opt = s => `<option value="${esc(s.siteId)}" ${s.siteId === sel ? 'selected' : ''}>${esc(s.name)}${s.client ? '(' + esc(s.client) + ')' : ''}</option>`;
+  const used = {}, groups = [];
+  const pick = (label, ids) => { const g = ids.map(id => list.find(s => s.siteId === id)).filter(s => s && !used[s.siteId]); g.forEach(s => { used[s.siteId] = 1; }); if (g.length) groups.push(`<optgroup label="${esc(label)}">${g.map(opt).join('')}</optgroup>`); };
+  if (o.top && o.top.length) pick('★ ' + t('todaySched'), o.top);
+  if (o.recent && o.recent.length) pick('🕘 ' + t('recentSites'), o.recent);
+  const rest = list.filter(s => !used[s.siteId]);
+  if (!groups.length && !o.group) return rest.sort((a, b) => a.name.localeCompare(b.name, 'ja')).map(opt).join('');
+  const cl = [...new Set(rest.map(s => s.client || ''))].sort((a, b) => (!a) - (!b) || a.localeCompare(b, 'ja'));
+  cl.forEach(c => groups.push(`<optgroup label="${esc(c || t('noClient'))}">${rest.filter(s => (s.client || '') === c).sort((a, b) => a.name.localeCompare(b.name, 'ja')).map(opt).join('')}</optgroup>`));
+  return groups.join('');
+}
+/** 案件のプルダウンの上に「案件を探す」欄を付ける(現場名・元請・住所の一部で絞り込み) */
+function siteSearch(id, includeDone, o) {
+  const sel = $('#' + id); if (!sel || sel.dataset.ss) return;
+  sel.dataset.ss = 1;
+  const first = sel.querySelector('option[value=""]'), firstHtml = first ? first.outerHTML : '';
+  const inp = document.createElement('input');
+  inp.placeholder = '🔍 ' + t('findSite'); inp.style.marginBottom = '6px';
+  // 「案件を探す」欄とプルダウンは表示せず、元請 → 案件のボタンで選ぶ(プルダウンは値の保持用に隠して残す)
+  inp.style.display = 'none'; sel.style.display = 'none';
+  sel.parentNode.insertBefore(inp, sel);
+  // 元請の名前を並べ、タップするとその元請の案件が出て、案件をタップすると選択される
+  const pk = document.createElement('div'); pk.className = 'cpk';
+  sel.parentNode.insertBefore(pk, sel);
+  const avail = () => S.sites.filter(x => includeDone || x.status !== '完了');
+  const groups = () => {
+    const g = [];
+    const pickIds = ids => (ids || []).map(id => avail().find(x => x.siteId === id)).filter(Boolean);
+    if (o && o.top && pickIds(o.top).length) g.push({ key: '__top', label: '★ ' + t('todaySched'), color: '#d97706', sites: pickIds(o.top) });
+    if (o && o.recent && pickIds(o.recent).length) g.push({ key: '__recent', label: '🕘 ' + t('recentSites'), color: '#64748b', sites: pickIds(o.recent) });
+    const cl = [...new Set(avail().map(x => x.client || ''))].sort((a, b) => (!a) - (!b) || a.localeCompare(b, 'ja'));
+    cl.forEach(c => { const ss = avail().filter(x => (x.client || '') === c).sort((a, b) => a.name.localeCompare(b.name, 'ja')); g.push({ key: c, label: c || t('noClient'), color: (ss[0] || {}).color || '#3b82f6', sites: ss }); });
+    return g;
+  };
+  let openKey = null;
+  { const cur0 = sel.value, g0 = groups().find(x => x.sites.some(y => y.siteId === cur0)); if (g0) openKey = g0.key; } // 選ばれている案件の元請を最初から開く
+  const draw = () => {
+    const G = groups(), cur = sel.value, g = G.find(x => x.key === openKey), cs = S.sites.find(x => x.siteId === cur);
+    pk.innerHTML = `<div class="cpk-now ${cs ? '' : 'none'}">${cs ? '✓ ' + esc(cs.name) + (cs.client ? `<small>(${esc(cs.client)})</small>` : '') : esc(t('select'))}</div><div class="cpk-cl">${G.map(x => `<button type="button" data-ck="${esc(x.key)}" class="${x.key === openKey ? 'on' : ''}" style="--c:${esc(x.color)}"><i></i>${esc(x.label)}<small>${x.sites.length}</small></button>`).join('')}</div>`
+      + (g ? `<div class="cpk-st">${g.sites.map(x => `<button type="button" data-sk="${esc(x.siteId)}" class="${x.siteId === cur ? 'on' : ''}">${esc(x.name)}</button>`).join('')}</div>` : '');
+    pk.querySelectorAll('[data-ck]').forEach(b => b.onclick = () => { openKey = openKey === b.dataset.ck ? null : b.dataset.ck; draw(); });
+    pk.querySelectorAll('[data-sk]').forEach(b => b.onclick = () => {
+      if (!sel.querySelector(`option[value="${b.dataset.sk}"]`)) { inp.value = ''; sel.innerHTML = firstHtml + siteOptions(b.dataset.sk, includeDone, Object.assign({}, o, { group: true })); }
+      sel.value = b.dataset.sk; sel.dispatchEvent(new Event('change')); draw();
+    });
+  };
+  sel.addEventListener('change', () => draw());
+  draw();
+  inp.oninput = () => {
+    const cur = sel.value;
+    sel.innerHTML = firstHtml + siteOptions(cur, includeDone, Object.assign({}, o, { q: inp.value, group: true }));
+    // 1件だけに絞れたら自動で選ぶ
+    const opts = [...sel.querySelectorAll('option')].filter(x => x.value);
+    if (inp.value && opts.length === 1) sel.value = opts[0].value;
+    sel.dispatchEvent(new Event('change'));
+  };
+}
 
 // ---------- 今日(日報の提出状況・今日の予定・今月の勤務) ----------
 async function viewHome() {
@@ -619,7 +695,7 @@ function scheduleForm(e) {
   const sd = (e.start || ymd(new Date()) + 'T08:30').split('T'), ed = (e.end || ymd(new Date()) + 'T17:00').split('T');
   const sel = e.assignees || [];
   modal(`<h2>${e.id ? '予定を編集' : '新しいスケジュールを作成'}</h2>
-    <label>案件名 *</label><select id="f_site"><option value="">選択してください</option>${siteOptions(e.siteId)}</select>
+    <label>案件名 *</label><select id="f_site"><option value="">選択してください</option>${siteOptions(e.siteId, false, { group: true })}</select>
     <p class="muted">案件がない場合は「管理」タブで先に登録します。</p>
     <label>スケジュールタイトル *</label><input id="f_title" value="${esc(e.title || '')}" placeholder="例:解体工事 / 現地調査">
     <label>予定の管理</label><select id="f_status"><option ${e.status !== '仮' ? 'selected' : ''}>確定</option><option ${e.status === '仮' ? 'selected' : ''}>仮</option></select>
@@ -648,6 +724,9 @@ async function viewReport() {
   const sc0 = today.schedules[0] || {};
   const att = { siteId: sc0.siteId, clockIn: (sc0.start || '').slice(11, 16) || '08:00', clockOut: (sc0.end || '').slice(11, 16) || '17:00' };
   const all = all0 || [];
+  // 案件の選択肢の並び:今日の予定の現場 → 自分が最近日報を出した現場 → 元請ごと
+  const siteTop = { top: [...new Set(today.schedules.map(x => x.siteId))],
+    recent: [...new Set(all.filter(r => r.userId === S.me.userId).sort((a, b) => (a.date < b.date ? 1 : -1)).map(r => r.siteId))].slice(0, 5) };
   // 管理者・事務:絞り込みと編集
   const RF = S.repF || (S.repF = { user: '', site: '', type: '' });
   const canEd = S.me.can.edit; // 絞り込みは管理者・事務
@@ -658,7 +737,7 @@ async function viewReport() {
   $('#view').innerHTML = `<div class="card"><h2>${t('repTitle')}</h2>
     <label>${t('repDate')} *</label><input type="date" id="r_date" value="${ymd(new Date())}">
     <label>${t('workType')} *</label><div class="seg" id="r_type" style="margin-bottom:0">${WTYPES.map((w, k) => `<button type="button" data-wt="${w}" class="${k ? '' : 'on'}">${t('wt_' + w)}</button>`).join('')}</div>
-    <label>${t('project')} *</label><select id="r_site"><option value="">${t('select')}</option>${siteOptions(att.siteId || (today.schedules[0] || {}).siteId)}</select>
+    <label>${t('project')} *</label><select id="r_site"><option value="">${t('select')}</option>${siteOptions(att.siteId || (today.schedules[0] || {}).siteId, false, siteTop)}</select>
     <label>${t('inout')}</label><div class="row"><input type="time" id="r_s" value="${esc(att.clockIn || '08:00')}"><input type="time" id="r_e" value="${esc(att.clockOut || '17:00')}"></div>
     <div class="row"><div><label>${t('ot')}</label><select id="r_ot">${[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8].map(v => `<option value="${v}">${v ? t('hoursN', { n: v }) : t('nobody')}</option>`).join('')}</select></div><div><label>${t('nightOt')}</label><select id="r_nt">${[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8].map(v => `<option value="${v}">${v ? t('hoursN', { n: v }) : t('nobody')}</option>`).join('')}</select></div></div>
     <label>${t('content')} *</label><select id="r_c">${workOptions('')}</select>
@@ -687,6 +766,7 @@ async function viewReport() {
   document.querySelectorAll('[data-wt]').forEach(b => b.onclick = () => document.querySelectorAll('[data-wt]').forEach(x => x.classList.toggle('on', x === b)));
   document.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => document.querySelectorAll('[data-bt]').forEach(x => x.classList.toggle('on', x === b)));
   $('#r_m').onchange = e => { S.repMonth = e.target.value; viewReport(); };
+  siteSearch('r_site', false, siteTop);
   if (canEd) {
     $('#rf_u').onchange = e => { RF.user = e.target.value; viewReport(); };
     $('#rf_s').onchange = e => { RF.site = e.target.value; viewReport(); };
@@ -780,7 +860,7 @@ function reportEdit(r) {
     <div class="row"><div><label>${t('th_date')}</label><input type="date" id="e_date" value="${esc(r.date)}"></div>
       <div><label>${t('workerLbl')}</label><select id="e_user" ${adm ? '' : 'disabled'}>${members.map(u => `<option value="${esc(u.userId)}" ${u.userId === r.userId ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div></div>
     <div class="row"><div><label>${t('workType')}</label><select id="e_type">${WTYPES.map(w => `<option value="${w}" ${(r.workType || '現場') === w ? 'selected' : ''}>${t('wt_' + w)}</option>`).join('')}</select></div>
-      <div><label>${t('project')}</label><select id="e_site">${siteOptions(r.siteId, true)}</select></div></div>
+      <div><label>${t('project')}</label><select id="e_site">${siteOptions(r.siteId, true, { group: true })}</select></div></div>
     <div class="row"><div><label>${t('startLbl')}</label><input type="time" id="e_s" value="${esc(r.start)}"></div><div><label>${t('endLbl')}</label><input type="time" id="e_e" value="${esc(r.end)}"></div></div>
     <div class="row"><div><label>${t('ot')}</label><select id="e_ot">${hopt(r.otHours)}</select></div><div><label>${t('nightShort')}</label><select id="e_nt">${hopt(r.nightHours)}</select></div>
       <div><label>${t('bento')}</label><select id="e_bt"><option value="✕" ${r.bento !== '○' ? 'selected' : ''}>${t('bentoNo')}</option><option value="○" ${r.bento === '○' ? 'selected' : ''}>${t('bentoYes')}</option></select></div></div>
@@ -789,6 +869,7 @@ function reportEdit(r) {
       <div><label>${t('amountLbl')}</label><input type="number" id="e_xa" value="${esc(r.expenseAmount || '')}" inputmode="numeric"></div></div>
     <p class="muted">${t('editNote')}</p>
     <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn" id="e_save">${t('saveBtn')}</button><button class="btn out" onclick="closeModal()">${t('close')}</button><button class="btn" id="e_del" style="background:var(--red);flex:0 0 auto">${t('delBtn')}</button></div>`, true);
+  siteSearch('e_site', true, {});
   if (!$('#e_site').value && r.siteId) $('#e_site').insertAdjacentHTML('afterbegin', `<option value="${esc(r.siteId)}" selected>${esc(r.siteName || '—')}</option>`);
   $('#e_save').onclick = () => run(async () => {
     const xt = $('#e_xt').value, xa = $('#e_xa').value;
@@ -1444,7 +1525,7 @@ function docForm(type, d) {
   const eom = () => { const x = new Date(); return ymd(new Date(x.getFullYear(), x.getMonth() + 2, 0)); };
   const items = d.items && d.items.length ? d.items : [{ name: '', qty: 1, unit: '式', price: '' }];
   modal(`<h2>${d.id ? `${L}書を編集(${esc(d.no)})` : `${L}書を作成`}</h2>${d.importNo ? `<p class="muted" style="margin-top:-6px">Excelから読み込みました(元のNo. ${esc(d.importNo)})。内容を確認して「保存」を押してください。</p>` : ''}
-    <div class="row"><div><label>案件 *</label><select id="d_site"><option value="">選択してください</option>${siteOptions(d.siteId, true)}</select></div>
+    <div class="row"><div><label>案件 *</label><select id="d_site"><option value="">選択してください</option>${siteOptions(d.siteId, true, { group: true })}</select></div>
       <div><label>状態</label><select id="d_st">${ST.map(s => `<option ${s === (d.status || ST[0]) ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
     <p class="muted">宛名は案件の「元請」(未入力なら案件名)になります。</p>
     <label>件名 *</label><input id="d_title" value="${esc(d.title || '')}" placeholder="例:●●ビル 2F内装解体工事">
@@ -1860,7 +1941,7 @@ async function costInput() {
   $('#mview').innerHTML = `<div class="card"><h2>原価の入力(材料費・外注費など)</h2>
     <div class="row"><div><label>日付</label><input type="date" id="c_date" value="${ymd(new Date())}"></div>
       <div><label>費目</label><select id="c_cat">${CATS.map(c => `<option>${c}</option>`).join('')}</select></div></div>
-    <label>案件 *</label><select id="c_site"><option value="">選択してください</option>${siteOptions(S.costSite, true)}</select>
+    <label>案件 *</label><select id="c_site"><option value="">選択してください</option>${siteOptions(S.costSite, true, { group: true })}</select>
     <div class="row"><div><label>支払先</label><input id="c_vendor" placeholder="例:○○建材"></div><div><label>金額(円・税抜) *</label><input type="number" id="c_amt" inputmode="numeric"></div></div>
     <label>内容</label><input id="c_content" placeholder="例:石膏ボード 50枚">
     <label>備考</label><input id="c_memo">
@@ -1872,6 +1953,7 @@ async function costInput() {
       <td><button class="btn out sm" data-cd="${esc(c.id)}">削除</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">この月の登録はありません</td></tr>'}
     </table></div><p class="muted">この月の合計:${yen(list.reduce((s, c) => s + Number(c.amount || 0), 0))}</p></div>`;
   $('#c_m').onchange = e => { S.costMonth = e.target.value; costInput(); };
+  siteSearch('c_site', true, { group: true });
   $('#c_save').onclick = () => run(async () => {
     await api('saveCost', { date: $('#c_date').value, category: $('#c_cat').value, siteId: $('#c_site').value, vendor: $('#c_vendor').value, amount: $('#c_amt').value, content: $('#c_content').value, memo: $('#c_memo').value });
     S.costSite = $('#c_site').value; toast('原価を登録しました'); costInput();
@@ -1880,7 +1962,8 @@ async function costInput() {
 }
 
 // ---------- モーダル ----------
-function modal(html, wide) { closeModal(); const m = document.createElement('div'); m.className = 'modal'; m.id = 'modal'; m.innerHTML = `<div class="box ${wide ? 'wide' : ''}">${html}</div>`; m.onclick = e => { if (e.target === m) closeModal(); }; document.body.appendChild(m); }
+function modal(html, wide) { closeModal(); const m = document.createElement('div'); m.className = 'modal'; m.id = 'modal'; m.innerHTML = `<div class="box ${wide ? 'wide' : ''}">${html}</div>`; m.onclick = e => { if (e.target === m) closeModal(); }; document.body.appendChild(m);
+  siteSearch('f_site', false, { group: true }); siteSearch('d_site', true, { group: true }); } // 予定・見積/請求の案件にも「案件を探す」を付ける
 function closeModal() { const m = $('#modal'); if (m) m.remove(); }
 </script>
 </body>
