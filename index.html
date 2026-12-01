@@ -199,6 +199,16 @@ var D = {
   delConfirm: ['この日報を削除しますか?(元に戻せません)', 'Delete this report? (This cannot be undone)', 'Xóa báo cáo này? (Không thể hoàn tác)', 'Hapus laporan ini? (Tidak bisa dibatalkan)', 'Burahin ang ulat na ito? (Hindi na maibabalik)'],
   deleted: ['削除しました', 'Deleted', 'Đã xóa', 'Dihapus', 'Nabura na'],
   editNote: ['修正した内容は、給料計算・出勤簿・集計にすぐ反映されます。', 'Changes are reflected in payroll and totals right away.', 'Thay đổi được cập nhật ngay vào bảng lương và tổng hợp.', 'Perubahan langsung tercermin di gaji dan rekap.', 'Agad na makikita ang pagbabago sa sahod at kabuuan.'],
+  offToday: ['今日は休み', 'Day off today', 'Hôm nay nghỉ', 'Libur hari ini', 'Day off ngayon'],
+  offDoneMsg: ['今日は「{r}」で登録しています', 'Registered as "{r}" today', 'Đã đăng ký "{r}" hôm nay', 'Terdaftar sebagai "{r}" hari ini', 'Nakarehistro bilang "{r}" ngayon'],
+  offUndo: ['休みを取り消す', 'Cancel day off', 'Hủy nghỉ', 'Batalkan libur', 'Kanselahin ang day off'],
+  offConfirm: ['今日を休みとして登録しますか?(日報の未提出の通知が来なくなります)', 'Register today as a day off? (No report reminder will be sent)', 'Đăng ký hôm nay là ngày nghỉ? (Sẽ không có nhắc nhở báo cáo)', 'Daftarkan hari ini sebagai libur? (Tidak ada pengingat laporan)', 'Irehistro ang araw na ito bilang day off? (Walang paalala sa ulat)'],
+  offSaved: ['休みを登録しました', 'Day off registered', 'Đã đăng ký nghỉ', 'Libur terdaftar', 'Nairehistro ang day off'],
+  offCanceled: ['休みを取り消しました', 'Day off canceled', 'Đã hủy nghỉ', 'Libur dibatalkan', 'Nakansela ang day off'],
+  off_休み: ['休み', 'Day off', 'Nghỉ', 'Libur', 'Day off'],
+  off_有給: ['有給', 'Paid leave', 'Nghỉ phép có lương', 'Cuti berbayar', 'Paid leave'],
+  off_欠勤: ['欠勤', 'Absence', 'Vắng mặt', 'Absen', 'Absent'],
+  off_雨天中止: ['雨天中止', 'Rain cancel', 'Hủy do mưa', 'Batal karena hujan', 'Kanselado dahil sa ulan'],
   nightShort: ['深夜残業', 'Night OT', 'Tăng ca đêm', 'Lembur malam', 'Night OT'],
   monthWork: ['今月の勤務', 'This month', 'Tháng này', 'Bulan ini', 'Ngayong buwan'],
   seeMine: ['自分の記録を見る', 'See my records', 'Xem hồ sơ', 'Lihat catatan saya', 'Tingnan ang aking rekord'],
@@ -607,8 +617,10 @@ async function viewHome() {
     ${reps.length ? `<div class="card" style="border:2px solid var(--g)"><h2 style="color:var(--g)">✓ ${t('repDoneToday')}</h2>
         ${reps.map(r => `<div class="list-item"><span class="pill ${wtPill(r.workType)}">${esc(t('wt_' + (r.workType || '現場')))}</span> <b>${esc(r.siteName)}</b> ${esc(r.start)}-${esc(r.end)}${r.otHours ? ' / ' + t('otNormal') + ' ' + esc(r.otHours) + 'h' : ''}${r.nightHours ? ' / ' + t('otNight') + ' ' + esc(r.nightHours) + 'h' : ''}</div>`).join('')}
         <button class="btn out" id="goRep" style="width:100%;margin-top:10px">${t('addRep')}</button></div>`
+      : td.off ? `<div class="card" style="border:2px solid #94a3b8;background:#f8fafc"><h2>🌙 ${t('offDoneMsg', { r: t('off_' + td.off) })}</h2>
+        <div class="row" style="margin-top:8px"><button class="btn out" id="offUndo">${t('offUndo')}</button><button class="btn out" id="goRep">${t('writeRep')}</button></div></div>`
       : `<div class="card" style="border:2px solid #f0b429;background:#fffaf0"><h2>${t('repNotYet')}</h2><p class="muted" style="margin-top:0">${t('repNotYetSub')}</p>
-        <button class="btn big" id="goRep">${t('writeRep')}</button></div>`}
+        <button class="btn big" id="goRep">${t('writeRep')}</button><button class="btn out" id="offBtn" style="width:100%;margin-top:8px">🌙 ${t('offToday')}</button></div>`}
     <div class="card"><h2>${t('todaySched')}</h2>${td.schedules.length ? td.schedules.map(evLine).join('') : `<p class="muted">${t('noTodaySched')}</p>`}</div>
     <div class="card"><h2>${t('monthWork')}</h2>
       <div class="stats"><div class="stat">${t('daysWorked')}<b>${t('daysN', { n: nz(ms.days, 0) })}</b></div><div class="stat">${t('ot')}<b>${nz(ms.otHours, 0)}h</b></div><div class="stat">${t('nightShort')}<b>${nz(ms.nightHours, 0)}h</b></div></div>
@@ -617,6 +629,8 @@ async function viewHome() {
   tick(); S.timer = setInterval(tick, 10000);
   $('#goRep').onclick = () => show('report');
   $('#goMine').onclick = () => show('mine');
+  if ($('#offBtn')) $('#offBtn').onclick = () => { if (confirm(t('offConfirm'))) run(async () => { await api('setOff', { date: td.date }); toast(t('offSaved')); viewHome(); }); };
+  if ($('#offUndo')) $('#offUndo').onclick = () => run(async () => { await api('setOff', { date: td.date, cancel: true }); toast(t('offCanceled')); viewHome(); });
 }
 function evLine(e) {
   return `<div class="list-item"><span class="sw" style="background:${esc(e.color)}"></span><b>${esc(e.siteName)}</b> ${esc(e.title)}
@@ -734,7 +748,7 @@ async function viewReport() {
   const list = canEd ? all.filter(r => (!RF.user || r.userId === RF.user) && (!RF.site || r.siteId === RF.site) && (!RF.type || (r.workType || '現場') === RF.type)) : all;
   const fUsers = [...new Map(all.map(r => [r.userId, r.name])).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
   const fSites = [...new Map(all.map(r => [r.siteId, r.siteName])).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
-  $('#view').innerHTML = `<div class="card"><h2>${t('repTitle')}</h2>
+  $('#view').innerHTML = `<div class="card"><div class="calhead"><h2 style="margin:0">${t('repTitle')}</h2><button class="btn out sm" id="offReg">🌙 休みの登録</button></div>
     <label>${t('repDate')} *</label><input type="date" id="r_date" value="${ymd(new Date())}">
     <label>${t('workType')} *</label><div class="seg" id="r_type" style="margin-bottom:0">${WTYPES.map((w, k) => `<button type="button" data-wt="${w}" class="${k ? '' : 'on'}">${t('wt_' + w)}</button>`).join('')}</div>
     <label>${t('project')} *</label><select id="r_site"><option value="">${t('select')}</option>${siteOptions(att.siteId || (today.schedules[0] || {}).siteId, false, siteTop)}</select>
@@ -767,6 +781,7 @@ async function viewReport() {
   document.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => document.querySelectorAll('[data-bt]').forEach(x => x.classList.toggle('on', x === b)));
   $('#r_m').onchange = e => { S.repMonth = e.target.value; viewReport(); };
   siteSearch('r_site', false, siteTop);
+  if ($('#offReg')) $('#offReg').onclick = () => offForm(ymd(new Date()), today.schedules);
   if (canEd) {
     $('#rf_u').onchange = e => { RF.user = e.target.value; viewReport(); };
     $('#rf_s').onchange = e => { RF.site = e.target.value; viewReport(); };
@@ -838,6 +853,30 @@ function workerGroups() {
   return cos.map(c => { const us = ms.filter(u => (u.company || '') === c);
     return `<div class="wgrp" data-co="${esc(c)}"><div class="wgh"><b>${esc(c || t('coNone'))}</b> <span class="muted wgc"></span><button type="button" class="btn out sm wga">${t('coAll')}</button></div>
       <div class="chips">${us.map(u => `<label data-nm="${esc(u.name)}"><input type="checkbox" value="${esc(u.userId)}">${esc(u.name)}</label>`).join('')}</div></div>`; }).join('');
+}
+
+// 休みの登録(職長・管理者・事務):日付・区分を選び、休みの人にチェック。日報が出ている人は登録できない
+async function offForm(date, sch) {
+  const offs = await run(() => api('offs', { date })) || [];
+  const offMap = {}; offs.forEach(o => { offMap[o.userId] = o.reason; });
+  const self = !(S.me.can.proxy || S.me.can.edit); // 職人は自分の分だけ
+  const order = S.companyOrder || [], ms = self ? [{ userId: S.me.userId, name: S.me.name, company: '' }] : S.members.slice();
+  const cos = [...new Set(ms.map(u => u.company || ''))].sort((a, b) => { const ra = a ? (order.indexOf(a) >= 0 ? order.indexOf(a) : 900) : 999, rb = b ? (order.indexOf(b) >= 0 ? order.indexOf(b) : 900) : 999; return ra - rb || (a < b ? -1 : 1); });
+  const assigned = {}; (sch || []).forEach(x => (x.assignees || []).forEach(id => { assigned[id] = 1; }));
+  modal(`<h2>🌙 休みの登録</h2>
+    <div class="row"><div><label>日付</label><input type="date" id="of_date" value="${esc(date)}"></div>
+      <div><label>区分</label><select id="of_rs">${['休み', '有給', '欠勤', '雨天中止'].map(r => `<option>${r}</option>`).join('')}</select></div></div>
+    <p class="muted">休みの人にチェックして「登録」を押します。登録した人には、日報の未提出の通知が届きません(出勤日・給料には入りません)。「有給」「欠勤」は給料らくだCSVの有給日数・欠勤日数に入ります。${date === ymd(new Date()) ? ' ★は今日の予定の担当者です。' : ''}</p>
+    ${cos.map(c => `<div class="wgrp"><div class="wgh"><b>${self ? '自分' : esc(c || t('coNone'))}</b></div><div class="chips">${ms.filter(u => (u.company || '') === c).map(u => `<label><input type="checkbox" class="of_u" value="${esc(u.userId)}" ${offMap[u.userId] || self ? 'checked' : ''}>${assigned[u.userId] ? '★' : ''}${esc(u.name)}${offMap[u.userId] ? `<small class="muted">(${esc(offMap[u.userId])})</small>` : ''}</label>`).join('')}</div></div>`).join('')}
+    <div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="btn" id="of_save">登録</button><button class="btn out" onclick="closeModal()">閉じる</button></div>`, true);
+  $('#of_date').onchange = e => offForm(e.target.value, e.target.value === ymd(new Date()) ? sch : []);
+  $('#of_save').onclick = () => run(async () => {
+    const d = $('#of_date').value, on = [...document.querySelectorAll('.of_u:checked')].map(i => i.value), off = Object.keys(offMap).filter(id => on.indexOf(id) < 0);
+    let res = { done: [], skipped: [] };
+    if (on.length) res = await api('setOff', { date: d, userIds: on, reason: $('#of_rs').value });
+    if (off.length) await api('setOff', { date: d, userIds: off, cancel: true });
+    closeModal(); toast(`休みを登録しました(${res.done.length}人)` + (res.skipped.length ? ' / 登録できなかった人:' + res.skipped.join('、') : '') + (off.length ? ` / 取消 ${off.length}人` : ''));
+  });
 }
 
 // 作業内容(プルダウン)。保存する値は日本語、表示は各言語
@@ -1046,11 +1085,12 @@ function rosterModel(r) {
   if (F.site || F.client) users = users.filter(u => E.some(e => e.uid === u.userId));
   const [y, m] = r.month.split('-').map(Number);
   const days = Array.from({ length: r.days }, (_, i) => { const d = new Date(y, m - 1, i + 1); return { ds: ymd(d), n: i + 1, w: d.getDay() }; });
-  return { F, E, cell, users, days, coOk, filtered: !!(F.site || F.client) };
+  const offM = {}; (r.offs || []).forEach(o => { offM[o.uid + '|' + o.date] = o.reason; });
+  return { F, E, cell, users, days, coOk, offM, filtered: !!(F.site || F.client) };
 }
 
 function renderRoster(r) {
-  const { F, E, cell, users, days, coOk, filtered } = rosterModel(r);
+  const { F, E, cell, users, days, coOk, offM, filtered } = rosterModel(r);
   const W = '日月火水木金土', sm = r.sites;
   const clients = [...new Set(Object.values(sm).map(s => s.client).filter(Boolean))].sort();
   const siteIds = Object.keys(sm).filter(id => !F.client || sm[id].client === F.client).sort((a, b) => (sm[a].name < sm[b].name ? -1 : 1));
@@ -1060,6 +1100,8 @@ function renderRoster(r) {
     const list = cell[u.userId + '|' + d.ds];
     if (list) return '<div class="cw">' + list.map(e => { const s = sm[e.siteId] || { name: '(削除)', color: '#999' };
       return `<div class="rc${list.length > 1 ? ' half' : ''}" style="background:${esc(s.color)}" title="${esc(s.name)}${s.client ? '(' + esc(s.client) + ')' : ''}${e.wt ? ' ' + esc(e.wt) : ''}"><span>${esc(s.name)}${e.wt ? '<small>' + esc(e.wt) + '</small>' : ''}</span></div>`; }).join('') + '</div>';
+    const ofr = offM[u.userId + '|' + d.ds]; // 休みの登録があれば区分(有給・欠勤など)を出す
+    if (ofr && !filtered) return `<span class="off" style="color:#475569;font-weight:700">${esc(ofr)}</span>`;
     return F.off && !filtered && d.ds <= r.today ? '<span class="off">休み</span>' : '';
   };
   $('#view').innerHTML = aggSeg() + `<div class="card">
