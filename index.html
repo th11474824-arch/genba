@@ -1726,7 +1726,8 @@ function docForm(type, d) {
         <p class="muted" style="margin:4px 0 0;font-size:12px">累計出来高(%)か今回の請求額のどちらかを入れると、もう一方が自動で計算されます(明細の「今回出来高請求」の単価を直しても%が変わります)。今回の請求額 = 契約金額 × 累計出来高% − 前回までの請求額。</p></div>`}
     <h3>明細</h3><div class="scroll"><table class="items"><tr><th>品名・工事内容</th><th style="width:70px">数量</th><th style="width:60px">単位</th><th style="width:110px">単価(税抜)</th><th class="n" style="width:100px">金額</th><th></th></tr>
       <tbody id="d_items"></tbody></table></div>
-    <button class="btn out sm" id="d_add">+ 行を追加</button>
+    <div class="row" style="align-items:center;gap:6px;flex-wrap:wrap"><button class="btn out sm" id="d_add" style="flex:0 0 auto">+ 行を追加</button>
+      ${isE ? '' : `<button class="btn out sm" id="d_xadd" style="flex:0 0 auto">📥 Excelから明細を追加</button><span id="d_xsw" style="display:none;flex:1 1 160px"><select id="d_xsite" style="font-size:13px;padding:6px"></select></span><input type="file" id="d_xfile" accept=".xls,.xlsx,.xlsm" style="display:none">`}</div>
     <div id="d_sum" style="text-align:right;margin-top:8px"></div>
     <label>備考</label><textarea id="d_note">${esc(d.note || '')}</textarea>
     <div class="row" style="margin-top:14px"><button class="btn" id="d_save">保存</button>${d.id ? '<button class="btn red" id="d_del">削除</button>' : ''}<button class="btn out" onclick="closeModal()">閉じる</button></div>`, true);
@@ -1735,8 +1736,8 @@ function docForm(type, d) {
   let MS = d.siteIds && d.siteIds.length > 1 ? d.siteIds.slice() : []; // 選んだ案件(先頭が請求書の案件)
   const multi = () => !!($('#d_multi') && $('#d_multi').checked);
   const sName = id => (S.sites.find(x => x.siteId === id) || {}).name || '(不明な案件)';
-  const siteSel = v => multi() ? `<select class="i_s" style="margin-bottom:4px;font-size:13px;padding:6px">${MS.map(id => `<option value="${esc(id)}" ${id === v ? 'selected' : ''}>📍 ${esc(sName(id))}</option>`).join('')}</select>` : '';
-  const rowHtml = it => `<tr><td>${siteSel(it.siteId || (tb.querySelector('tr:last-child .i_s') || {}).value || MS[0])}<input class="i_n" value="${esc(it.name || '')}" style="min-width:180px"></td><td><input class="i_q" type="number" step="any" value="${esc(nz(it.qty, 1))}"></td>
+  const siteSel = v => multi() ? `<select class="i_s" style="display:block;width:100%;margin-bottom:4px;font-size:12px;padding:5px;color:var(--g)">${MS.map(id => `<option value="${esc(id)}" ${id === v ? 'selected' : ''}>📍 ${esc(sName(id))}</option>`).join('')}</select>` : '';
+  const rowHtml = it => `<tr><td>${siteSel(it.siteId || (tb.querySelector('tr:last-child .i_s') || {}).value || MS[0])}<input class="i_n" value="${esc(it.name || '')}" style="min-width:180px;display:block;width:100%;box-sizing:border-box"></td><td><input class="i_q" type="number" step="any" value="${esc(nz(it.qty, 1))}"></td>
     <td><input class="i_u" value="${esc(it.unit || '')}"></td><td><input class="i_p" type="number" step="any" value="${esc(nz(it.price, ''))}"></td><td class="n i_a"></td><td><button class="btn out sm i_x">×</button></td></tr>`;
   const val = (tr, c) => tr.querySelector(c).value;
   const read = () => [...tb.querySelectorAll('tr')].map(tr => { const o = { name: val(tr, '.i_n'), qty: val(tr, '.i_q'), unit: val(tr, '.i_u'), price: val(tr, '.i_p') }; const sl = tr.querySelector('.i_s'); if (sl && multi()) o.siteId = sl.value; return o; });
@@ -1751,7 +1752,23 @@ function docForm(type, d) {
     }
     $('#d_sum').innerHTML = `${per}小計 ${yen(sub)} / 消費税 ${yen(tax)} / <b style="font-size:17px">合計 ${yen(sub + tax)}</b>`;
   };
-  const redraw = () => { const its = read(); tb.innerHTML = its.map(rowHtml).join(''); recalc(); };
+  const redraw = () => { const its = read(); tb.innerHTML = its.map(rowHtml).join(''); recalc(); drawX(); };
+  // Excelの明細を追加(まとめ請求では、下で選んだ案件の行として追加)
+  const drawX = () => { const w = $('#d_xsw'); if (!w) return; w.style.display = multi() && MS.length ? '' : 'none'; const cur = $('#d_xsite').value; $('#d_xsite').innerHTML = MS.map(id => `<option value="${esc(id)}" ${id === cur ? 'selected' : ''}>→ ${esc(sName(id))} の明細として</option>`).join(''); };
+  if ($('#d_xadd')) {
+    $('#d_xadd').onclick = () => $('#d_xfile').click();
+    $('#d_xfile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; run(async () => {
+      toast('Excelを読み込んでいます…'); await loadSheetJS();
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+      const o = parseEstimateSheet(wb.Sheets[wb.SheetNames.find(n => /請求/.test(n)) || wb.SheetNames[0]]);
+      const sid = multi() ? $('#d_xsite').value : '';
+      const cur = read(), blankOnly = cur.length === 1 && !cur[0].name && !Number(cur[0].price);
+      const add = o.items.map(it => Object.assign({}, it, sid ? { siteId: sid } : {}));
+      tb.innerHTML = (blankOnly ? [] : cur).concat(add).map(rowHtml).join('');
+      if (!$('#d_title').value && o.title) $('#d_title').value = o.title;
+      recalc(); toast(`${add.length}行を追加しました${sid ? '(' + sName(sid) + ')' : ''}`);
+    }); };
+  }
   const drawMS = () => {
     const box = $('#d_msites'); if (!box) return;
     const on = multi(), prim = $('#d_site').value;
@@ -1778,7 +1795,7 @@ function docForm(type, d) {
     $('#d_site').addEventListener('change', () => { if (multi()) { MS = []; drawMS(); redraw(); } });
   }
   let billType = d.billType === '出来高' ? '出来高' : '';
-  drawMS(); tb.innerHTML = items.map(rowHtml).join('');
+  drawMS(); tb.innerHTML = items.map(rowHtml).join(''); drawX();
   tb.oninput = recalc; tb.onchange = e => { if (e.target.classList.contains('i_s')) recalc(); }; $('#d_tax').oninput = recalc;
   tb.onclick = e => { if (e.target.classList.contains('i_x')) { e.target.closest('tr').remove(); recalc(); } };
   $('#d_add').onclick = () => { tb.insertAdjacentHTML('beforeend', rowHtml({ qty: 1, unit: '', price: '' })); recalc(); };
