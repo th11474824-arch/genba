@@ -1705,7 +1705,9 @@ function docForm(type, d) {
     <div class="row"><div><label>案件 *</label><select id="d_site"><option value="">選択してください</option>${siteOptions(d.siteId, true, { group: true })}</select></div>
       <div><label>状態</label><select id="d_st">${ST.map(s => `<option ${s === (d.status || ST[0]) ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
     <p class="muted">宛名は案件の「元請」(未入力なら案件名)になります。</p>
-    <label>件名 *</label><input id="d_title" value="${esc(d.title || '')}" placeholder="例:●●ビル 2F内装解体工事">
+    ${isE ? '' : `<label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:4px"><input type="checkbox" id="d_multi" style="width:auto" ${d.siteIds && d.siteIds.length > 1 ? 'checked' : ''}><b>同じ元請の複数の案件をまとめて1枚で請求する</b></label>
+      <div id="d_msites" style="display:none;background:var(--g2);border-radius:10px;padding:8px 12px;margin-top:6px"></div>`}
+    <label>件名 *</label><input id="d_title" value="${esc(d.title || '')}" placeholder="${isE ? '例:●●ビル 2F内装解体工事' : '例:●●ビル 2F内装解体工事 / 複数案件なら「11月分 工事代金」など'}">
     <div class="row"><div><label>${isE ? '発行日' : '請求日'}</label><input type="date" id="d_date" value="${esc(d.issueDate || ymd(new Date()))}"></div>
       <div><label>${isE ? '有効期限' : '支払期限'}</label><input type="date" id="d_lim" value="${esc(isE ? (d.validUntil || plus(Number(S.settings['見積の有効期間(日)']) || 30)) : (d.dueDate || eom()))}"></div>
       <div><label>税率(%)</label><input type="number" id="d_tax" value="${esc(d.taxRate || S.settings['消費税率(%)'] || 10)}"></div></div>
@@ -1715,8 +1717,8 @@ function docForm(type, d) {
       <div class="row"><div><label>御支払条件</label><input id="d_pay" value="${esc(d.id ? d.payTerms || '' : '貴社規定支払')}"></div>
         <div><label>運賃</label><input id="d_frt" value="${esc(d.id ? d.freight || '' : '当方負担')}"></div>
         <div><label>荷造費</label><input id="d_pack" value="${esc(d.id ? d.packing || '' : '当方負担')}"></div></div>` : `<label>入金日(「入金済」のとき。空欄なら今日)</label><input type="date" id="d_paid" value="${esc(d.paidDate || '')}">
-      <h3>請求方法</h3>
-      <div class="seg" style="margin-bottom:6px"><button type="button" data-bm="" class="${d.billType === '出来高' ? '' : 'on'}">通常</button><button type="button" data-bm="出来高" class="${d.billType === '出来高' ? 'on' : ''}">出来高</button></div>
+      <div id="d_bmw"><h3>請求方法</h3>
+      <div class="seg" style="margin-bottom:6px"><button type="button" data-bm="" class="${d.billType === '出来高' ? '' : 'on'}">通常</button><button type="button" data-bm="出来高" class="${d.billType === '出来高' ? 'on' : ''}">出来高</button></div></div>
       <div id="d_prog" style="display:${d.billType === '出来高' ? 'block' : 'none'};background:var(--g2);border-radius:10px;padding:10px 12px">
         <div id="d_pinfo" class="muted">案件を選ぶと契約金額と前回までの請求が出ます</div>
         <div class="row" style="align-items:flex-end"><div><label>今回までの累計出来高(%)</label><input type="number" id="d_pg" min="0" max="100" step="0.1" value="${esc(d.progress || '')}" placeholder="例:60"></div>
@@ -1729,23 +1731,60 @@ function docForm(type, d) {
     <label>備考</label><textarea id="d_note">${esc(d.note || '')}</textarea>
     <div class="row" style="margin-top:14px"><button class="btn" id="d_save">保存</button>${d.id ? '<button class="btn red" id="d_del">削除</button>' : ''}<button class="btn out" onclick="closeModal()">閉じる</button></div>`, true);
   const tb = $('#d_items');
-  const rowHtml = it => `<tr><td><input class="i_n" value="${esc(it.name || '')}" style="min-width:180px"></td><td><input class="i_q" type="number" step="any" value="${esc(nz(it.qty, 1))}"></td>
+  // ===== 複数案件をまとめた請求書:明細の行ごとに案件を選ぶ =====
+  let MS = d.siteIds && d.siteIds.length > 1 ? d.siteIds.slice() : []; // 選んだ案件(先頭が請求書の案件)
+  const multi = () => !!($('#d_multi') && $('#d_multi').checked);
+  const sName = id => (S.sites.find(x => x.siteId === id) || {}).name || '(不明な案件)';
+  const siteSel = v => multi() ? `<select class="i_s" style="margin-bottom:4px;font-size:13px;padding:6px">${MS.map(id => `<option value="${esc(id)}" ${id === v ? 'selected' : ''}>📍 ${esc(sName(id))}</option>`).join('')}</select>` : '';
+  const rowHtml = it => `<tr><td>${siteSel(it.siteId || (tb.querySelector('tr:last-child .i_s') || {}).value || MS[0])}<input class="i_n" value="${esc(it.name || '')}" style="min-width:180px"></td><td><input class="i_q" type="number" step="any" value="${esc(nz(it.qty, 1))}"></td>
     <td><input class="i_u" value="${esc(it.unit || '')}"></td><td><input class="i_p" type="number" step="any" value="${esc(nz(it.price, ''))}"></td><td class="n i_a"></td><td><button class="btn out sm i_x">×</button></td></tr>`;
-  tb.innerHTML = items.map(rowHtml).join('');
   const val = (tr, c) => tr.querySelector(c).value;
-  const read = () => [...tb.querySelectorAll('tr')].map(tr => ({ name: val(tr, '.i_n'), qty: val(tr, '.i_q'), unit: val(tr, '.i_u'), price: val(tr, '.i_p') }));
+  const read = () => [...tb.querySelectorAll('tr')].map(tr => { const o = { name: val(tr, '.i_n'), qty: val(tr, '.i_q'), unit: val(tr, '.i_u'), price: val(tr, '.i_p') }; const sl = tr.querySelector('.i_s'); if (sl && multi()) o.siteId = sl.value; return o; });
   const recalc = () => {
     let sub = 0;
     tb.querySelectorAll('tr').forEach(tr => { const a = Math.floor((Number(val(tr, '.i_q')) || 0) * (Number(val(tr, '.i_p')) || 0)); sub += a; tr.querySelector('.i_a').textContent = num(a); });
     const tax = Math.floor(sub * (Number($('#d_tax').value) || 0) / 100);
-    $('#d_sum').innerHTML = `小計 ${yen(sub)} / 消費税 ${yen(tax)} / <b style="font-size:17px">合計 ${yen(sub + tax)}</b>`;
+    let per = '';
+    if (multi() && MS.length > 1) {
+      const by = {}; tb.querySelectorAll('tr').forEach(tr => { const sl = tr.querySelector('.i_s'); if (!sl) return; by[sl.value] = (by[sl.value] || 0) + Math.floor((Number(val(tr, '.i_q')) || 0) * (Number(val(tr, '.i_p')) || 0)); });
+      per = `<div class="muted" style="font-size:12px;margin-bottom:2px">${MS.map(id => `${esc(sName(id))} ${yen(by[id] || 0)}`).join(' / ')}(税抜)</div>`;
+    }
+    $('#d_sum').innerHTML = `${per}小計 ${yen(sub)} / 消費税 ${yen(tax)} / <b style="font-size:17px">合計 ${yen(sub + tax)}</b>`;
   };
-  tb.oninput = recalc; $('#d_tax').oninput = recalc;
+  const redraw = () => { const its = read(); tb.innerHTML = its.map(rowHtml).join(''); recalc(); };
+  const drawMS = () => {
+    const box = $('#d_msites'); if (!box) return;
+    const on = multi(), prim = $('#d_site').value;
+    box.style.display = on ? '' : 'none';
+    if ($('#d_bmw')) $('#d_bmw').style.display = on ? 'none' : '';
+    if (!on) return;
+    if (!prim) { box.innerHTML = '<span class="muted">先に上の「案件」を選んでください(その元請の案件が並びます)</span>'; return; }
+    const cl = (S.sites.find(x => x.siteId === prim) || {}).client || '';
+    if (MS[0] !== prim) MS = [prim].concat(MS.filter(x => x !== prim));
+    const cands = S.sites.filter(x => x.siteId === prim || (cl && (x.client || '') === cl)).sort((a, b) => (a.siteId === prim ? -1 : b.siteId === prim ? 1 : (a.status === '完了') - (b.status === '完了') || a.name.localeCompare(b.name, 'ja')));
+    box.innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:4px">${esc(cl || '元請なし')} の案件から、この請求書に入れる案件を選んでください。明細の各行で、どの案件の分かを選びます。</div>
+      <div class="chips">${cands.map(x => `<label><input type="checkbox" class="ms_c" value="${esc(x.siteId)}" ${MS.indexOf(x.siteId) >= 0 ? 'checked' : ''} ${x.siteId === prim ? 'disabled' : ''}>${esc(x.name)}${x.status === '完了' ? '<span class="muted">(完了)</span>' : ''}</label>`).join('')}</div>
+      ${cands.length < 2 ? '<p class="muted" style="margin:4px 0 0">この元請の案件はほかにありません。</p>' : ''}`;
+    box.querySelectorAll('.ms_c').forEach(c => c.onchange = () => {
+      MS = [prim].concat([...box.querySelectorAll('.ms_c:checked')].map(x => x.value).filter(x => x !== prim));
+      redraw();
+    });
+  };
+  if ($('#d_multi')) {
+    $('#d_multi').onchange = () => {
+      if (multi()) { if (billType) { document.querySelector('[data-bm=""]').click(); } MS = MS.length ? MS : [$('#d_site').value].filter(Boolean); }
+      drawMS(); redraw();
+    };
+    $('#d_site').addEventListener('change', () => { if (multi()) { MS = []; drawMS(); redraw(); } });
+  }
+  let billType = d.billType === '出来高' ? '出来高' : '';
+  drawMS(); tb.innerHTML = items.map(rowHtml).join('');
+  tb.oninput = recalc; tb.onchange = e => { if (e.target.classList.contains('i_s')) recalc(); }; $('#d_tax').oninput = recalc;
   tb.onclick = e => { if (e.target.classList.contains('i_x')) { e.target.closest('tr').remove(); recalc(); } };
   $('#d_add').onclick = () => { tb.insertAdjacentHTML('beforeend', rowHtml({ qty: 1, unit: '', price: '' })); recalc(); };
   recalc();
   // ===== 出来高請求(累計出来高% ⇔ 今回の請求額 どちらからでも計算) =====
-  let PI = null, billType = d.billType === '出来高' ? '出来高' : '';
+  let PI = null;
   const r2 = v => Math.round(v * 100) / 100;
   const pAmt = () => Number($('#d_pamt').value) || 0;
   const pShow = () => {
@@ -1792,6 +1831,7 @@ function docForm(type, d) {
     if (billType) pLoad();
   }
   $('#d_save').onclick = () => run(async () => {
+    if (multi() && MS.length < 2) throw new Error('まとめて請求する案件を2つ以上選んでください(1つだけならチェックを外してください)');
     const p = { type, id: d.id, no: d.id ? undefined : d.importNo, siteId: $('#d_site').value, status: $('#d_st').value, title: $('#d_title').value, issueDate: $('#d_date').value, taxRate: $('#d_tax').value, items: read(), note: $('#d_note').value };
     if (isE) Object.assign(p, { validUntil: $('#d_lim').value, place: $('#d_place').value, period: $('#d_period').value, payTerms: $('#d_pay').value, freight: $('#d_frt').value, packing: $('#d_pack').value }); else {
       p.dueDate = $('#d_lim').value; p.paidDate = $('#d_paid').value; p.billType = billType; p.progress = billType ? $('#d_pg').value : '';
@@ -2023,10 +2063,24 @@ async function printInvoice(d) {
   if (sl) S.seal = sl.data || '';
   const c = S.settings || {};
   const R = 'class="r"', jd = s => { const p = String(s || '').split('-'); return p.length === 3 ? `${p[0]}年${Number(p[1])}月${Number(p[2])}日` : ''; };
-  const items = [{ name: d.title, head: true }].concat(d.items);
+  // 複数案件をまとめた請求書は、案件ごとに見出しと小計を付ける
+  let body = d.items;
+  const sids = [...new Set(d.items.map(i => i.siteId).filter(Boolean))];
+  if (sids.length > 1) {
+    const nm = id => (S.sites.find(x => x.siteId === id) || {}).name || '';
+    body = [];
+    sids.forEach(id => {
+      const its = d.items.filter(i => i.siteId === id);
+      body.push({ name: '■ ' + nm(id), head: true });
+      body = body.concat(its);
+      body.push({ name: nm(id) + ' 計', st: true, amount: its.reduce((t, i) => t + (Number(i.amount) || 0), 0) });
+    });
+  }
+  const items = [{ name: d.title, head: true }].concat(body);
   const ITEM_ROWS = Math.max(11, items.length), AFTER_ROWS = 7;
   // 単価・金額のない行(出来高の内訳などの説明行)は数字を空欄にする
-  const row = i => { const h = i.head || (!Number(i.price) && !Number(i.amount)); return `<tr><td class="nm${i.head ? ' hd' : ''}">${esc(i.name || '')}</td><td ${R}>${h ? '' : esc(i.qty)}</td><td class="c">${h ? '' : esc(i.unit)}</td><td ${R}>${h ? '' : num(i.price)}</td><td ${R}>${h ? '' : num(i.amount)}</td></tr>`; };
+  const row = i => { if (i.st) return `<tr><td class="nm" style="text-align:right">${esc(i.name)}</td><td></td><td></td><td></td><td ${R}>${num(i.amount)}</td></tr>`;
+    const h = i.head || (!Number(i.price) && !Number(i.amount)); return `<tr><td class="nm${i.head ? ' hd' : ''}">${esc(i.name || '')}</td><td ${R}>${h ? '' : esc(i.qty)}</td><td class="c">${h ? '' : esc(i.unit)}</td><td ${R}>${h ? '' : num(i.price)}</td><td ${R}>${h ? '' : num(i.amount)}</td></tr>`; };
   const blank = n => '<tr><td class="nm">&nbsp;</td><td></td><td></td><td></td><td></td></tr>'.repeat(Math.max(0, n));
   const br = s => esc(s || '').replace(/\n/g, '<br>');
   $('#print').innerHTML = `<style>
