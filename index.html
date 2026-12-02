@@ -1909,7 +1909,10 @@ function parseEstimateSheet(ws) {
   const cell = (row, c) => { if (c < 0) return ''; const [a, b] = span(c); for (let k = a; k <= b; k++) if (row[k] !== '' && row[k] != null) return row[k]; return ''; };
   for (let r = hr + 1; r < A.length; r++) {
     const row = A[r] || [], all = row.map(nz2).join('');
-    if (/^(小計|合計)/.test(nz2(cell(row, cN))) || row.some((v, c) => c !== cN && /^小計$/.test(nz2(v)))) break;
+    // 「合計」「消費税」「御請求金額」などの行で終わり。「小計」の行は飛ばして続きを読む(小計の下の交通費・諸経費なども明細に入れる)
+    const nmv = nz2(cell(row, cN)), cells = row.map(nz2);
+    if (/^(総?合計|消費税|税込|御?請求(金)?額|今回(御)?請求|差引)/.test(nmv) || cells.some((v, c) => c !== cN && /^(総?合計|消費税|消費税\d+[%％]?|御?請求(金)?額)$/.test(v))) break;
+    if (/^(小計|計)$/.test(nmv) || cells.some((v, c) => c !== cN && /^小計$/.test(v))) continue;
     if (!all) continue;
     // 数字の後ろに単位が付いている(例:「3人工」「2.5日」)ときも数字を読む
     const num0 = v => { if (typeof v === 'number') return v; const m = /-?\d+(\.\d+)?/.exec(String(v).normalize('NFKC').replace(/[,，\s]/g, '')); return m ? Number(m[0]) : 0; };
