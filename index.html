@@ -781,7 +781,7 @@ function scheduleForm(e) {
     <label>予定の管理</label><select id="f_status"><option ${e.status !== '仮' ? 'selected' : ''}>確定</option><option ${e.status === '仮' ? 'selected' : ''}>仮</option></select>
     <label>開始日時 *</label><div class="row"><input type="date" id="f_sd" value="${sd[0]}"><input type="time" id="f_st" value="${sd[1]}"></div>
     <label>終了日時 *</label><div class="row"><input type="date" id="f_ed" value="${ed[0]}"><input type="time" id="f_et" value="${ed[1]}"></div>
-    <label>担当者</label><div class="chips">${S.members.map(u => `<label><input type="checkbox" value="${esc(u.userId)}" ${sel.indexOf(u.userId) >= 0 ? 'checked' : ''}>${esc(u.name)}</label>`).join('') || '<span class="muted">登録者がいません</span>'}</div>
+    <label>担当者 <span class="muted" id="f_acnt" style="font-weight:400"></span></label><div id="f_asg">${workerGroups({ all: true, sel }) || '<span class="muted">登録された作業員がいません</span>'}</div>
     <label>備考</label><textarea id="f_memo">${esc(e.memo || '')}</textarea>
     <div class="chips" style="margin-top:10px"><label><input type="checkbox" id="f_notify">担当者にLINEで通知する(月200通の無料枠を消費)</label></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="f_save">保存</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
@@ -801,11 +801,19 @@ function scheduleForm(e) {
     };
   };
   drawT(); $('#f_title').oninput = drawT;
+  // 担当者:所属会社ごと。会社名の横の「全員」でまとめて選択
+  const acnt = () => {
+    document.querySelectorAll('#f_asg .wgrp').forEach(g => { g.querySelector('.wgc').textContent = `${g.querySelectorAll('input:checked').length}/${g.querySelectorAll('input').length}`; });
+    $('#f_acnt').textContent = `(${document.querySelectorAll('#f_asg input:checked').length}人)`;
+  };
+  document.querySelectorAll('#f_asg input').forEach(c => c.addEventListener('change', acnt));
+  document.querySelectorAll('#f_asg .wga').forEach(b => b.onclick = () => { const ins = [...b.closest('.wgrp').querySelectorAll('input')], on = ins.every(i => i.checked); ins.forEach(i => { i.checked = !on; }); acnt(); });
+  acnt();
   $('#f_save').onclick = () => run(async () => {
     await api('saveSchedule', {
       id: e.id, siteId: $('#f_site').value, title: $('#f_title').value, status: $('#f_status').value,
       start: $('#f_sd').value + 'T' + $('#f_st').value, end: $('#f_ed').value + 'T' + $('#f_et').value,
-      assignees: [...document.querySelectorAll('.chips input[type=checkbox]:checked')].map(c => c.value).filter(v => v !== 'on'),
+      assignees: [...document.querySelectorAll('#f_asg input[type=checkbox]:checked')].map(c => c.value),
       memo: $('#f_memo').value, notify: $('#f_notify').checked,
     });
     const nt = $('#f_title').value.trim(), T = S.titles || (S.titles = { base: [], used: [] });
@@ -933,8 +941,9 @@ async function viewReport() {
 }
 
 // 一緒に作業した人:所属会社ごとにまとめて表示(会社の順番は「所属会社」シートの順、所属なしは最後)
-function workerGroups() {
-  const ms = S.members.filter(u => u.userId !== S.me.userId);
+function workerGroups(o) {
+  o = o || {}; const sel = o.sel || [];
+  const ms = o.all ? S.members.slice() : S.members.filter(u => u.userId !== S.me.userId);
   if (!ms.length) return '';
   const order = S.companyOrder || [];
   const cos = [...new Set(ms.map(u => u.company || ''))].sort((a, b) => {
@@ -943,7 +952,7 @@ function workerGroups() {
   });
   return cos.map(c => { const us = ms.filter(u => (u.company || '') === c);
     return `<div class="wgrp" data-co="${esc(c)}"><div class="wgh"><b>${esc(c || t('coNone'))}</b> <span class="muted wgc"></span><button type="button" class="btn out sm wga">${t('coAll')}</button></div>
-      <div class="chips">${us.map(u => `<label data-nm="${esc(u.name)}"><input type="checkbox" value="${esc(u.userId)}">${esc(u.name)}</label>`).join('')}</div></div>`; }).join('');
+      <div class="chips">${us.map(u => `<label data-nm="${esc(u.name)}"><input type="checkbox" value="${esc(u.userId)}" ${sel.indexOf(u.userId) >= 0 ? 'checked' : ''}>${esc(u.name)}</label>`).join('')}</div></div>`; }).join('');
 }
 
 // 休みの登録(職長・管理者・事務):日付・区分を選び、休みの人にチェック。日報が出ている人は登録できない
