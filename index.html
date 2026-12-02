@@ -479,7 +479,7 @@ async function run(fn) { try { return await fn(); } catch (e) { toast(tErr(e.mes
     S.pre = {};
     pre.forEach(([a, p]) => { const pr = api(a, p); pr.catch(() => {}); S.pre[a + '|' + JSON.stringify(p)] = pr; });
     const b = await bootP;
-    S.me = b.me; S.sites = b.sites || []; S.members = b.members || []; S.companyOrder = b.companyOrder || [];
+    S.me = b.me; S.sites = b.sites || []; S.members = b.members || []; S.companyOrder = b.companyOrder || []; S.titles = b.titles || { base: [], used: [] };
     // 言語:リッチメニューから ?lang= 付きで開いた・LINEの言語と保存が違う → サーバーに保存してLINEメニューも切替
     const want = pickLang(S.me.lang);
     applyLang(want);
@@ -776,7 +776,8 @@ function scheduleForm(e) {
   modal(`<h2>${e.id ? '予定を編集' : '新しいスケジュールを作成'}</h2>
     <label>案件名 *</label><select id="f_site"><option value="">選択してください</option>${siteOptions(e.siteId, false, { group: true })}</select>
     <p class="muted">案件がない場合は「管理」タブで先に登録します。</p>
-    <label>スケジュールタイトル *</label><input id="f_title" value="${esc(e.title || '')}" placeholder="例:解体工事 / 現地調査">
+    <label>スケジュールタイトル *</label><input id="f_title" value="${esc(e.title || '')}" placeholder="下から選ぶか、自由に入力">
+    <div id="f_tchips"></div>
     <label>予定の管理</label><select id="f_status"><option ${e.status !== '仮' ? 'selected' : ''}>確定</option><option ${e.status === '仮' ? 'selected' : ''}>仮</option></select>
     <label>開始日時 *</label><div class="row"><input type="date" id="f_sd" value="${sd[0]}"><input type="time" id="f_st" value="${sd[1]}"></div>
     <label>終了日時 *</label><div class="row"><input type="date" id="f_ed" value="${ed[0]}"><input type="time" id="f_et" value="${ed[1]}"></div>
@@ -784,6 +785,22 @@ function scheduleForm(e) {
     <label>備考</label><textarea id="f_memo">${esc(e.memo || '')}</textarea>
     <div class="chips" style="margin-top:10px"><label><input type="checkbox" id="f_notify">担当者にLINEで通知する(月200通の無料枠を消費)</label></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="f_save">保存</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
+  const drawT = () => {
+    const T = S.titles || { base: [], used: [] }, cur = $('#f_title').value.trim();
+    const btn = v => `<button type="button" class="tch" data-t="${esc(v)}" style="border:1.5px solid ${v === cur ? 'var(--g)' : '#cfd8d3'};background:${v === cur ? 'var(--g)' : '#fff'};color:${v === cur ? '#fff' : 'inherit'};border-radius:99px;padding:5px 11px;font-size:13px">${esc(v)}</button>`;
+    $('#f_tchips').innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${T.base.map(btn).join('')}</div>`
+      + (T.used.length ? `<div class="muted" style="font-size:11px;margin-top:6px">これまでに使ったタイトル</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">${T.used.map(btn).join('')}</div>` : '')
+      + `<button type="button" class="btn out sm" id="f_tedit" style="margin-top:6px">✏️ 候補を編集</button>`;
+    document.querySelectorAll('.tch').forEach(b => b.onclick = () => { $('#f_title').value = b.dataset.t; drawT(); });
+    $('#f_tedit').onclick = () => {
+      const box = $('#f_tchips');
+      box.innerHTML = `<p class="muted" style="margin:6px 0 4px;font-size:12px">1行に1つ書きます。並び順もこの通りになります。</p><textarea id="f_tlist" rows="8">${esc(T.base.join('\n'))}</textarea>
+        <div class="row"><button type="button" class="btn sm" id="f_tsave">候補を保存</button><button type="button" class="btn out sm" id="f_tcancel">戻る</button></div>`;
+      $('#f_tcancel').onclick = drawT;
+      $('#f_tsave').onclick = () => run(async () => { S.titles = await api('saveTitles', { titles: $('#f_tlist').value.split('\n') }); toast('候補を保存しました'); drawT(); });
+    };
+  };
+  drawT(); $('#f_title').oninput = drawT;
   $('#f_save').onclick = () => run(async () => {
     await api('saveSchedule', {
       id: e.id, siteId: $('#f_site').value, title: $('#f_title').value, status: $('#f_status').value,
@@ -791,6 +808,8 @@ function scheduleForm(e) {
       assignees: [...document.querySelectorAll('.chips input[type=checkbox]:checked')].map(c => c.value).filter(v => v !== 'on'),
       memo: $('#f_memo').value, notify: $('#f_notify').checked,
     });
+    const nt = $('#f_title').value.trim(), T = S.titles || (S.titles = { base: [], used: [] });
+    if (nt && T.base.indexOf(nt) < 0 && T.used.indexOf(nt) < 0) T.used.unshift(nt);
     closeModal(); toast('保存しました'); viewCal();
   });
 }
