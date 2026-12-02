@@ -1341,7 +1341,7 @@ async function viewAdmin() {
     <div class="cpk-cl" style="margin:4px 0 8px"><button type="button" data-sf="__all" class="${SF.client == null ? 'on' : ''}" style="--c:#2e6b4f"><i></i>すべて<small>${S.sites.length}</small></button>${clAll.map(c => { const ss = S.sites.filter(x => (x.client || '') === c); return `<button type="button" data-sf="${esc(c)}" class="${SF.client === c ? 'on' : ''}" style="--c:${esc((ss[0] || {}).color || '#3b82f6')}"><i></i>${esc(c || '元請なし')}<small>${ss.length}</small></button>`; }).join('')}</div>
     <label style="display:flex;gap:6px;align-items:center;margin:0 0 6px;color:var(--txt)"><input type="checkbox" id="sf_done" style="width:auto" ${SF.done ? 'checked' : ''}>完了した案件も表示</label>
     <div class="scroll"><table><tr><th>色</th><th>案件名</th><th>元請</th><th>区分</th><th>住所</th><th>状態</th><th></th></tr>
-    ${siteGroups().map(g => `<tr class="cogrp"><td colspan="7"><span class="sw" style="background:${esc(g.color)};vertical-align:-2px"></span> ${esc(g.client || '元請なし')}<span class="muted">(${g.sites.length}件)</span></td></tr>` + g.sites.map(s => `<tr><td><span class="sw" style="background:${esc(s.color)}"></span></td><td>${esc(s.name)}</td><td>${esc(s.client)}</td><td>${esc(s.contractType || '請負')}${s.contractType === '常用' && s.unitPrice ? '<br><span class="muted">' + num(s.unitPrice) + '円/人工</span>' : ''}</td><td>${esc(s.address)}</td><td>${esc(s.status)}</td><td><button class="btn out sm" data-s="${esc(s.siteId)}">編集</button></td></tr>`).join('')).join('') || '<tr><td colspan="7" class="muted">該当する案件はありません</td></tr>'}
+    ${siteGroups().map(g => `<tr class="cogrp"><td colspan="7"><span class="sw" style="background:${esc(g.color)};vertical-align:-2px"></span> ${esc(g.client || '元請なし')}<span class="muted">(${g.sites.length}件)</span></td></tr>` + g.sites.map(s => `<tr><td><span class="sw" style="background:${esc(s.color)}"></span></td><td>${esc(s.name)}</td><td>${esc(s.client)}</td><td>${esc(s.contractType || '請負')}${s.contractType === '常用' && s.unitPrice ? '<br><span class="muted">' + num(s.unitPrice) + '円/人工</span>' : ''}</td><td>${esc(s.address)}</td><td>${esc(s.status)}</td><td style="white-space:nowrap"><button class="btn out sm" data-s="${esc(s.siteId)}">編集</button> <button class="btn out sm" data-sdel="${esc(s.siteId)}" style="color:#c0392b;border-color:#c0392b">削除</button></td></tr>`).join('')).join('') || '<tr><td colspan="7" class="muted">該当する案件はありません</td></tr>'}
     </table></div></div>
     <div class="card"><div class="calhead"><h2 style="margin:0">元請と色</h2><button class="btn sm" id="cadd">+ 元請を追加</button></div>
       <p class="muted">案件の色は元請ごとに統一されます。色を変えると、その元請の全案件(カレンダー・出勤簿・原価表)の色が変わります。新しい元請は自動で色が付きます。</p>
@@ -1381,6 +1381,7 @@ async function viewAdmin() {
     $('#c_save').onclick = () => run(async () => { await api('saveClient', { name: $('#c_name').value, color: $('#c_auto').checked ? '' : $('#c_color').value }); closeModal(); toast('追加しました'); viewAdmin(); });
   };
   document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => siteForm(S.sites.find(s => s.siteId === b.dataset.s)));
+  document.querySelectorAll('[data-sdel]').forEach(b => b.onclick = () => siteDelete(S.sites.find(s => s.siteId === b.dataset.sdel)));
   document.querySelectorAll('[data-u]').forEach(sel => sel.onchange = () => run(async () => { await api('setUser', { userId: sel.dataset.u, role: sel.value }); toast('権限を変更しました'); }));
   if (users) {
     const roleOpts = sel => Object.keys(ROLE).filter(k => k !== 'pending' && k !== 'disabled' && (S.me.can.admin || k !== 'admin')).map(k => `<option value="${k}" ${k === sel ? 'selected' : ''}>${ROLE[k]}</option>`).join('');
@@ -1485,6 +1486,26 @@ async function viewAdmin() {
   document.querySelectorAll('[data-w]').forEach(inp => inp.onchange = () => run(async () => { await api('setUser', { userId: inp.dataset.w, dailyWage: inp.value }); toast('日当を保存しました'); }));
   document.querySelectorAll('[data-ec]').forEach(inp => inp.onchange = () => run(async () => { await api('setUser', { userId: inp.dataset.ec, empCode: inp.value }); toast('社員コードを保存しました'); }));
 }
+// 案件の削除:記録の件数を見せてから消す
+async function siteDelete(s) {
+  const rc = await run(() => api('siteRecords', { siteId: s.siteId })); if (!rc) return;
+  const heavy = rc.reports + rc.attendance + rc.estimates + rc.invoices + rc.costs;
+  const lines = [['予定', rc.schedules], ['日報', rc.reports], ['打刻(旧)', rc.attendance], ['見積', rc.estimates], ['請求', rc.invoices], ['原価', rc.costs]].filter(x => x[1]).map(x => `${x[0]} ${x[1]}件`).join('・');
+  const done = async withRecords => { S.sites = await api('deleteSite', { siteId: s.siteId, withRecords }); closeModal(); toast('案件を削除しました'); viewAdmin(); };
+  modal(`<h2>案件の削除</h2><p><b>${esc(s.name)}</b>${s.client ? '(' + esc(s.client) + ')' : ''}</p>
+    ${!lines ? `<p>この案件には記録がありません。削除しますか?</p>`
+      : !heavy ? `<p>この案件の記録:${lines}</p><p class="muted">予定も一緒に削除されます。</p>`
+      : `<p>この案件には記録があります:<b>${lines}</b></p>
+        <p class="muted">削除すると、これらの記録も消えて、出勤日数・給料・原価・売上の集計からも外れます(元に戻せません)。終わった案件は「完了」にすると、選択肢や一覧に出なくなり、記録は残ります。</p>`}
+    <div class="row" style="margin-top:14px;flex-wrap:wrap">
+      ${heavy ? `<button class="btn" id="sd_done">「完了」にする(おすすめ)</button>${S.me.can.admin ? '<button class="btn out" id="sd_all" style="color:#c0392b;border-color:#c0392b">記録ごと削除</button>' : ''}`
+        : '<button class="btn" id="sd_ok" style="background:#c0392b">削除する</button>'}
+      <button class="btn out" onclick="closeModal()">キャンセル</button></div>
+    ${heavy && !S.me.can.admin ? '<p class="muted">記録ごとの削除は管理者だけができます。</p>' : ''}`);
+  if ($('#sd_ok')) $('#sd_ok').onclick = () => run(() => done(false));
+  if ($('#sd_all')) $('#sd_all').onclick = () => { if (confirm(`「${s.name}」と記録(${lines})をすべて削除します。元に戻せません。よろしいですか?`)) run(() => done(true)); };
+  if ($('#sd_done')) $('#sd_done').onclick = () => run(async () => { await api('saveSite', Object.assign({}, s, { status: '完了' })); S.sites.forEach(x => { if (x.siteId === s.siteId) x.status = '完了'; }); closeModal(); toast('「完了」にしました'); viewAdmin(); });
+}
 function siteForm(s) {
   modal(`<h2>${s.siteId ? '案件を編集' : '案件を作成'}</h2>
     <label>案件名(現場名) *</label><input id="s_name" value="${esc(s.name || '')}" placeholder="例:●●ビル施工工事">
@@ -1499,7 +1520,9 @@ function siteForm(s) {
     <div id="s_jouyou"><label>常用単価(円/1人工・税抜)</label><input type="number" id="s_unit" value="${esc(s.unitPrice || '')}" placeholder="例:25000"></div>
     <label>実行予算(円)</label><input type="number" id="s_budget" value="${esc(s.budget || '')}">
     <label>備考</label><textarea id="s_memo">${esc(s.memo || '')}</textarea>
-    <div class="row" style="margin-top:14px"><button class="btn" id="s_save">保存</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
+    <div class="row" style="margin-top:14px"><button class="btn" id="s_save">保存</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>
+    ${s.siteId ? '<button class="btn out sm" id="s_del" style="margin-top:14px;color:#c0392b;border-color:#c0392b">🗑 この案件を削除</button>' : ''}`);
+  if ($('#s_del')) $('#s_del').onclick = () => siteDelete(s);
   const csel = () => {
     const o = $('#s_client_sel').selectedOptions[0], isNew = $('#s_client_sel').value === '__new';
     $('#s_client_new').style.display = isNew ? '' : 'none';
