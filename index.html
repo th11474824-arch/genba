@@ -404,7 +404,7 @@ function pickLang(serverLang) {
 <script>
 // ======== ここを自分の値に書き換える ========
 const CONFIG = {
-  LIFF_ID: '2012496962-JpTTMjvg',                       // 例: 2001234567-AbCdEfGh
+  LIFF_ID: ''2012496962-JpTTMjvg',                       // 例: 2001234567-AbCdEfGh
   API_URL: 'https://script.google.com/macros/s/AKfycbxd5rbn6381uMURPTG9u-7UMgWtqmxEb3Cm6wck7fdmsTxxlmGHkidy1b0G7Vsl4l-Q/exec',          // 例: https://script.google.com/macros/s/xxxx/exec
 };
 // ===========================================
@@ -1902,16 +1902,24 @@ function parseEstimateSheet(ws) {
   let hr = -1;
   for (let r = 0; r < A.length; r++) { const row = (A[r] || []).map(nz2); if (row.some(v => /品名|工事名称|内容|摘要|品目|項目/.test(v)) && row.some(v => v === '数量')) { hr = r; break; } }
   if (hr < 0) throw new Error('明細の見出し(「品名」「数量」)が見つかりませんでした');
-  const H = A[hr].map(nz2), col = re => H.findIndex(v => re.test(v));
-  const cN = col(/品名|工事名称|内容|摘要|品目|項目/), cQ = col(/^数量$/), cU = col(/^単位$/), cP = col(/^単価$/), cA = col(/^金額$/);
+  const H = A[hr].map(nz2), col = re => H.findIndex(v => re.test(v.replace(/[()（）]|税抜|税込|円/g, '')));
+  const cN = col(/品名|工事名称|内容|摘要|品目|項目|現場名|件名/), cQ = col(/^(数量|人工|人数|員数)$/), cU = col(/^単位$/), cP = col(/^(単価|常用単価)$/), cA = col(/^(金額|小計)$/);
+  // 見出しが結合セルのときは、結合の範囲内で値の入っている列を読む(Excelの見積・請求書は数量などの欄が結合されていることが多い)
+  const span = c => { const m = (ws['!merges'] || []).find(g => g.s.r <= hr && g.e.r >= hr && g.s.c <= c && g.e.c >= c); return m ? [m.s.c, m.e.c] : [c, c]; };
+  const cell = (row, c) => { if (c < 0) return ''; const [a, b] = span(c); for (let k = a; k <= b; k++) if (row[k] !== '' && row[k] != null) return row[k]; return ''; };
   for (let r = hr + 1; r < A.length; r++) {
     const row = A[r] || [], all = row.map(nz2).join('');
-    if (/^(小計|合計)/.test(nz2(row[cN])) || row.some((v, c) => c !== cN && /^小計$/.test(nz2(v)))) break;
+    if (/^(小計|合計)/.test(nz2(cell(row, cN))) || row.some((v, c) => c !== cN && /^小計$/.test(nz2(v)))) break;
     if (!all) continue;
-    const num0 = v => (typeof v === 'number' ? v : Number(String(v).replace(/[,，円¥￥\s]/g, '')) || 0);
-    const name = String(row[cN] == null ? '' : row[cN]).replace(/[\s\u3000]+$/, '').replace(/^ +/, ''), qty = row[cQ] === '' ? '' : num0(row[cQ]), unit = cU >= 0 ? txt(row[cU]) : '';
-    let price = cP >= 0 ? num0(row[cP]) : 0; const amount = cA >= 0 ? num0(row[cA]) : 0;
+    // 数字の後ろに単位が付いている(例:「3人工」「2.5日」)ときも数字を読む
+    const num0 = v => { if (typeof v === 'number') return v; const m = /-?\d+(\.\d+)?/.exec(String(v).normalize('NFKC').replace(/[,，\s]/g, '')); return m ? Number(m[0]) : 0; };
+    const vN = cell(row, cN), vQ = cell(row, cQ);
+    const name = String(vN == null ? '' : vN).replace(/[\s\u3000]+$/, '').replace(/^ +/, '');
+    let qty = vQ === '' ? '' : num0(vQ); let unit = cU >= 0 ? txt(cell(row, cU)) : '';
+    if (!unit && typeof vQ === 'string') unit = vQ.normalize('NFKC').replace(/[\d.,\s-]/g, ''); // 「3人工」→ 単位「人工」
+    let price = cP >= 0 ? num0(cell(row, cP)) : 0; const amount = cA >= 0 ? num0(cell(row, cA)) : 0;
     if (!price && amount) price = qty ? Math.round(amount / qty) : amount; // 金額だけの行(1式など)は単価=金額÷数量
+    if (!qty && price && amount) qty = Math.round(amount / price * 100) / 100; // 数量が読めないときは 金額÷単価
     if (!name && !price) continue;
     o.items.push({ name: name, qty: qty === '' ? (price ? 1 : '') : qty, unit: unit, price: price || '' });
   }
