@@ -421,13 +421,60 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.displa
 // ---------- API ----------
 // ===== 通信(高速化:同じタイミングの問い合わせは1回の通信にまとめて送る) =====
 const APIQ = []; let apiTimer = null;
-function api(action, params = {}) {
-  const key = action + '|' + JSON.stringify(params);
-  if (S.pre && S.pre[key]) { const p = S.pre[key]; delete S.pre[key]; return p; } // 起動時に先読みした分
+// ===== 高速化:前回の表示内容をこの端末に保存しておき、次に開いたときは保存分をすぐ表示 → 裏で最新を取り直して、違えば画面を更新 =====
+const WRITE_ACT = ['deleteSite', 'saveTitles', 'register', 'setLang', 'saveClient', 'saveSeal', 'saveSchedule', 'deleteSchedule', 'saveSite', 'submitReport', 'setUser', 'addUser', 'linkUser', 'saveCompany', 'deleteUser', 'updateReport', 'deleteReport', 'setOff',
+  'saveDoc', 'deleteDoc', 'invoiceFromEstimate', 'saveCost', 'deleteCost', 'jouyouInvoice', 'requestAdvance', 'cancelAdvance', 'decideAdvance'];
+const SWR_SKIP = ['rakudaCsv', 'progressInfo', 'siteRecords', 'userRecords', 'getSeal', 'checkLineNotify', 'me'];
+const SWR_FRESH = 20000; // 20秒以内に取った内容は取り直さない
+let SWR_NS = null;
+function swrNs() {
+  if (SWR_NS) return SWR_NS;
+  let uid = ''; try { uid = (liff.getDecodedIDToken() || {}).sub || ''; } catch (e) {}
+  // ページを更新(index.htmlを差し替え)したら保存分は使わない。更新日時がわからないサーバーでは今の時刻になるので、そのときは無視
+  const lm = Date.parse(document.lastModified) || 0, ver = Date.now() - lm > 10000 ? String(lm) : '';
+  return (SWR_NS = 'swr1:' + uid + ':' + ver + ':');
+}
+function swrGet(k) { try { const v = localStorage.getItem(swrNs() + k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function swrPut(k, data) {
+  try { const v = JSON.stringify({ t: Date.now(), d: data }); if (v.length < 600000) localStorage.setItem(swrNs() + k, v); }
+  catch (e) { swrClear(); }
+}
+function swrClear() { try { Object.keys(localStorage).filter(k => k.indexOf('swr1:') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) {} }
+// 裏で取り直した最新の内容が違ったら、入力中でなければ今の画面を描き直す
+S.touched = false;
+document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#view')) S.touched = true; }, true);
+let rerenderT = null;
+function swrRerender() {
+  clearTimeout(rerenderT);
+  rerenderT = setTimeout(() => {
+    if (!S.tab || S.touched || $('#modal') || ($('#print') && $('#print').style.display === 'block')) return;
+    const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+    const y = window.scrollY; show(S.tab, true); setTimeout(() => window.scrollTo(0, y), 60);
+  }, 150);
+}
+function apiRaw(action, params) {
   return new Promise((resolve, reject) => {
     APIQ.push({ action, params, resolve, reject });
     if (!apiTimer) apiTimer = setTimeout(apiFlush, 0);
   });
+}
+function api(action, params = {}, opt) {
+  const key = action + '|' + JSON.stringify(params);
+  if (S.pre && S.pre[key]) { const p = S.pre[key]; delete S.pre[key]; return p; } // 起動時に先読みした分
+  if (WRITE_ACT.indexOf(action) >= 0) { swrClear(); return apiRaw(action, params).finally(swrClear); } // 書き込んだら保存分は捨てる
+  if (SWR_SKIP.indexOf(action) >= 0) return apiRaw(action, params);
+  const c = swrGet(key);
+  const fetchNew = () => apiRaw(action, params).then(d => { swrPut(key, d); return d; });
+  if (!c) return fetchNew();
+  if (Date.now() - c.t < SWR_FRESH) return Promise.resolve(c.d);
+  // 保存分をすぐ返し、裏で最新を取得
+  const tab0 = S.tab;
+  fetchNew().then(d => {
+    if (JSON.stringify(d) === JSON.stringify(c.d)) return;
+    if (opt && opt.onFresh) return opt.onFresh(d);
+    if (S.tab === tab0) swrRerender();
+  }).catch(() => {});
+  return Promise.resolve(c.d);
 }
 async function apiPost(body) {
   const ctrl = window.AbortController ? new AbortController() : null;
@@ -475,11 +522,16 @@ async function run(fn) { try { return await fn(); } catch (e) { toast(tErr(e.mes
     // 最初の画面のデータも、起動の問い合わせと同じ通信でまとめて先読みする
     const q0 = new URLSearchParams(location.search).get('tab') || (liff.isInClient() ? 'home' : ''), m0 = ym(new Date());
     const pre = { home: [['today', {}]], report: [['today', {}], ['reports', { month: m0 }]], mine: [['myAttendance', { month: m0 }]], advance: [['myAdvances', {}]] }[q0] || [];
-    const bootP = api('bootstrap');
+    const applyBoot = b => { S.me = b.me; S.sites = b.sites || []; S.members = b.members || []; S.companyOrder = b.companyOrder || []; S.titles = b.titles || { base: [], used: [] }; };
+    const bootP = api('bootstrap', {}, { onFresh: b => { // 保存分で起動した後に最新が届いたとき
+      const roleCh = !S.me || S.me.role !== b.me.role || JSON.stringify(S.me.can) !== JSON.stringify(b.me.can);
+      applyBoot(b);
+      if (roleCh) location.reload(); else swrRerender();
+    } });
     S.pre = {};
     pre.forEach(([a, p]) => { const pr = api(a, p); pr.catch(() => {}); S.pre[a + '|' + JSON.stringify(p)] = pr; });
     const b = await bootP;
-    S.me = b.me; S.sites = b.sites || []; S.members = b.members || []; S.companyOrder = b.companyOrder || []; S.titles = b.titles || { base: [], used: [] };
+    applyBoot(b);
     // 言語:リッチメニューから ?lang= 付きで開いた・LINEの言語と保存が違う → サーバーに保存してLINEメニューも切替
     const want = pickLang(S.me.lang);
     applyLang(want);
@@ -491,6 +543,10 @@ async function run(fn) { try { return await fn(); } catch (e) { toast(tErr(e.mes
     if (S.me.role === 'disabled') return renderMessage(t('disabledTitle'), t('disabledBody'));
     const q = new URLSearchParams(location.search).get('tab');
     buildTabs(q);
+    // よく使う画面の内容を裏で先読み(タブを切り替えたときにすぐ出る)
+    setTimeout(() => { if (!S.me || !S.me.can) return; const m1 = ym(new Date());
+      [['today', {}], ['reports', { month: m1 }], ['offs', { month: m1 }], ['myAttendance', { month: m1 }], ['myAdvances', {}]].forEach(([a, p]) => { if (!swrGet(a + '|' + JSON.stringify(p))) api(a, p).catch(() => {}); });
+    }, 2500);
   } catch (e) {
     renderMessage(t('bootFail'), esc(tErr(e.message)) + '<br>CONFIGのLIFF_ID / API_URL を確認してください。');
   }
@@ -543,10 +599,10 @@ function buildTabs(initial) {
   $('#tabs').onclick = e => { const t = e.target.dataset.t; if (t) show(t); };
   show(tabs.some(t => t.id === initial) ? initial : (S.me.can.edit && !liff.isInClient() ? 'cal' : 'home'));
 }
-function show(tab) {
-  S.tab = tab; clearInterval(S.timer);
+function show(tab, quiet) {
+  S.tab = tab; clearInterval(S.timer); S.touched = false;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
-  $('#view').innerHTML = `<div class="card">${t('loading')}</div>`;
+  if (!quiet) $('#view').innerHTML = `<div class="card">${t('loading')}</div>`;
   ({ home: viewHome, cal: viewCal, report: viewReport, mine: viewMine, advance: viewAdvance, agg: viewAgg, money: viewMoney, admin: viewAdmin })[tab]();
 }
 // 案件の選択肢:今日の予定 → 最近使った案件 → 元請ごと(五十音順)にまとめる。q で絞り込み
