@@ -251,6 +251,17 @@ var D = {
   calNote: ['連日の予定は1本の帯で表示します。帯をタップすると詳細、日付をタップするとその日の一覧が出ます。斜線の帯は「仮」の予定です。', 'Multi-day plans are shown as one bar. Tap a bar for details, or a date for that day. Striped bars are tentative.', 'Lịch nhiều ngày hiển thị thành một thanh. Chạm vào thanh để xem chi tiết, chạm vào ngày để xem danh sách. Thanh sọc là lịch tạm thời.', 'Jadwal beberapa hari tampil sebagai satu bar. Ketuk bar untuk detail, atau tanggal untuk daftar hari itu. Bar bergaris = sementara.', 'Ang ilang-araw na iskedyul ay isang bar. I-tap ang bar para sa detalye, o ang petsa para sa listahan. Ang may guhit ay pansamantala.'],
   daySched: ['{d} の予定', 'Schedule for {d}', 'Lịch ngày {d}', 'Jadwal {d}', 'Iskedyul sa {d}'],
   noSched: ['予定はありません', 'No schedule', 'Không có lịch', 'Tidak ada jadwal', 'Walang iskedyul'],
+  dayView: ['日ごと', 'By day', 'Theo ngày', 'Per hari', 'Bawat araw'],
+  monthView: ['月', 'Month', 'Tháng', 'Bulan', 'Buwan'],
+  todayBtn: ['今日', 'Today', 'Hôm nay', 'Hari ini', 'Ngayon'],
+  mySite: ['あなたの現場', 'Your site', 'Công trường của bạn', 'Lokasi Anda', 'Iyong site'],
+  noMySite: ['この日はあなたの予定はありません', 'You have no assignment this day', 'Hôm nay bạn không có lịch', 'Anda tidak ada jadwal hari ini', 'Wala kang assignment sa araw na ito'],
+  withWho: ['一緒の人', 'Working with', 'Làm cùng', 'Bersama', 'Kasama'],
+  allAssign: ['全体の振り分け', 'All assignments', 'Phân công tất cả', 'Semua penugasan', 'Lahat ng assignment'],
+  sitesN: ['{n}現場', '{n} sites', '{n} công trường', '{n} lokasi', '{n} site'],
+  unassigned: ['予定なし(未配置)', 'Not assigned', 'Chưa phân công', 'Belum ditugaskan', 'Walang assignment'],
+  offPeople: ['休み', 'Day off', 'Nghỉ', 'Libur', 'Day off'],
+  mapOpen: ['地図', 'Map', 'Bản đồ', 'Peta', 'Mapa'],
   close: ['閉じる', 'Close', 'Đóng', 'Tutup', 'Isara'],
   moreN: ['+{n}件', '+{n}', '+{n}', '+{n}', '+{n}'],
   f_site: ['案件名', 'Project', 'Công trình', 'Proyek', 'Proyekto'],
@@ -638,8 +649,64 @@ function evLine(e) {
     <span class="muted">${esc(e.start.replace('T', ' '))} 〜 ${esc(e.end.replace('T', ' '))}${e.address ? ' / ' + esc(e.address) : ''}</span></div>`;
 }
 
-// ---------- 予定(月カレンダー) ----------
+// ---------- 予定(日ごとの振り分け) ----------
 async function viewCal() {
+  if ((S.calMode || 'day') === 'day') return viewDay();
+  return viewMonth();
+}
+const calTabs = mode => `<div class="seg" style="margin:0 0 10px"><button type="button" data-cm="day" class="${mode === 'day' ? 'on' : ''}">📋 ${t('dayView')}</button><button type="button" data-cm="month" class="${mode === 'month' ? 'on' : ''}">📅 ${t('monthView')}</button></div>`;
+function bindCalTabs() { document.querySelectorAll('[data-cm]').forEach(b => b.onclick = () => { S.calMode = b.dataset.cm; viewCal(); }); }
+async function viewDay() {
+  const ds = S.calDay || (S.calDay = ymd(new Date()));
+  const d0 = new Date(ds + 'T00:00:00'), sh = n => ymd(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + n));
+  const strip = [-3, -2, -1, 0, 1, 2, 3].map(sh);
+  const [evs0, offs0] = await Promise.all([run(() => api('schedules', { from: strip[0], to: strip[6], all: true })), S.me.can.viewAll ? run(() => api('offs', { date: ds })) : Promise.resolve([])]);
+  if (S.tab !== 'cal' || S.calDay !== ds) return;
+  const evs = evs0 || [], offs = offs0 || [];
+  const on = (e, x) => e.start.slice(0, 10) <= x && e.end.slice(0, 10) >= x;
+  const dayEv = evs.filter(e => on(e, ds)).sort((a, b) => ((a.client || '') + a.siteName < (b.client || '') + b.siteName ? -1 : 1));
+  const me = S.me.userId, mine = dayEv.filter(e => (e.assignees || []).indexOf(me) >= 0), others = dayEv.filter(e => mine.indexOf(e) < 0);
+  const W = t('weekdays').split(','), todayS = ymd(new Date());
+  const lbl = x => { const d = new Date(x + 'T00:00:00'); return L === 'ja' ? `${d.getMonth() + 1}月${d.getDate()}日(${W[d.getDay()]})` : `${x} (${W[d.getDay()]})`; };
+  const md = x => Number(x.slice(5, 7)) + '/' + Number(x.slice(8, 10));
+  const tm = e => { const sd = e.start.slice(0, 10), ed = e.end.slice(0, 10); return `${e.start.slice(11, 16)}〜${e.end.slice(11, 16)}` + (sd !== ed ? ` (${md(sd)}〜${md(ed)})` : ''); };
+  const chips = (e, hi) => `<div class="chips" style="margin-top:6px">${(e.assignees || []).map((id, i) => `<span class="pill" style="${id === me ? 'background:var(--g);color:#fff' : hi ? '' : 'background:#eef2f0;color:#334'}">${esc((e.assigneeNames || [])[i] || '')}</span>`).join('') || `<span class="muted">-</span>`}</div>`;
+  const map = e => e.address ? ` <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.address)}" target="_blank" class="muted" style="font-size:12px">📍${t('mapOpen')}</a>` : '';
+  const card = (e, hi) => `<div class="list-item" data-ev="${esc(e.id)}" style="cursor:pointer">
+      <span class="sw" style="background:${esc(e.color)}"></span><b style="font-size:${hi ? 18 : 15}px">${esc(e.siteName)}</b>${e.client ? ` <span class="muted" style="font-size:12px">${esc(e.client)}</span>` : ''}
+      ${e.status === '仮' ? '<span class="pill tmp">' + esc(t('st_仮')) + '</span>' : ''}<br>
+      <span class="muted" style="font-size:13px">${esc(tm(e))}${e.title ? ' ' + esc(e.title) : ''}${e.address ? ' / ' + esc(e.address) : ''}</span>${map(e)}
+      ${hi ? `<div class="muted" style="font-size:12px;margin-top:6px">${t('withWho')}</div>` : ''}${chips(e, hi)}</div>`;
+  // 未配置・休み(管理者・職長が見る)
+  const asg = {}; dayEv.forEach(e => (e.assignees || []).forEach(id => { asg[id] = 1; }));
+  const offM = {}; offs.forEach(o => { offM[o.userId] = o.reason || '休み'; });
+  const free = S.me.can.viewAll ? (S.members || []).filter(u => !asg[u.userId] && !offM[u.userId]) : [];
+  $('#view').innerHTML = `${calTabs('day')}
+    <div class="card" style="padding-bottom:10px">
+      <div class="calhead"><div><button class="btn out sm" id="dprev">‹</button> <b style="font-size:17px">${esc(lbl(ds))}</b> <button class="btn out sm" id="dnext">›</button></div>
+        <div>${ds !== todayS ? `<button class="btn out sm" id="dnow">${t('todayBtn')}</button> ` : ''}${S.me.can.edit ? `<button class="btn sm" id="dadd">+ 追加</button>` : ''}</div></div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px">${strip.map(x => { const d = new Date(x + 'T00:00:00'), my = evs.some(e => on(e, x) && (e.assignees || []).indexOf(me) >= 0), n = evs.filter(e => on(e, x)).length;
+        return `<button type="button" data-day="${x}" style="border:1px solid ${x === ds ? 'var(--g)' : '#d6ded9'};background:${x === ds ? 'var(--g)' : '#fff'};color:${x === ds ? '#fff' : d.getDay() === 0 ? '#c0392b' : d.getDay() === 6 ? '#2563eb' : 'inherit'};border-radius:10px;padding:4px 0;font-size:12px;line-height:1.3">${W[d.getDay()]}<br><b style="font-size:15px">${d.getDate()}</b><br><span style="font-size:10px">${my ? '●' : n ? '○' : '&nbsp;'}</span></button>`; }).join('')}</div>
+      <p class="muted" style="font-size:11px;margin:6px 0 0">● = あなたの予定あり / ○ = ほかの現場のみ</p></div>
+    <div class="card" style="border:2px solid var(--g)"><h2 style="color:var(--g);margin-bottom:4px">👷 ${t('mySite')}</h2>
+      ${mine.length ? mine.map(e => card(e, true)).join('') : `<p class="muted">${t('noMySite')}</p>`}</div>
+    <div class="card"><h2 style="margin-bottom:4px">${t('allAssign')} <span class="muted" style="font-size:13px">${t('sitesN', { n: dayEv.length })}</span></h2>
+      ${others.length ? others.map(e => card(e, false)).join('') : mine.length ? '' : `<p class="muted">${t('noSched')}</p>`}
+      ${mine.length && others.length === 0 ? `<p class="muted" style="margin:8px 0 0">${t('noSched')}(${t('mySite')}以外)</p>` : ''}</div>
+    ${S.me.can.viewAll && (free.length || offs.length) ? `<div class="card">
+      ${offs.length ? `<h3 style="margin-top:0">🌙 ${t('offPeople')} (${offs.length})</h3><div class="chips">${offs.map(o => `<span class="pill" style="background:#f1f5f9;color:#475569">${esc(o.name)} ${esc(o.reason || '')}</span>`).join('')}</div>` : ''}
+      ${free.length ? `<h3>${t('unassigned')} (${free.length})</h3><div class="chips">${free.map(u => `<span class="pill" style="background:#fff7e6;color:#9a6700">${esc(u.name)}</span>`).join('')}</div>` : ''}</div>` : ''}`;
+  bindCalTabs();
+  const go = x => { S.calDay = x; viewDay(); };
+  $('#dprev').onclick = () => go(sh(-1)); $('#dnext').onclick = () => go(sh(1));
+  if ($('#dnow')) $('#dnow').onclick = () => go(todayS);
+  if ($('#dadd')) $('#dadd').onclick = () => scheduleForm({ start: ds + 'T08:30', end: ds + 'T17:00' });
+  document.querySelectorAll('[data-day]').forEach(b => b.onclick = () => go(b.dataset.day));
+  document.querySelectorAll('[data-ev]').forEach(el => el.onclick = ev => { if (ev.target.closest('a')) return; scheduleDetail(evs.find(x => x.id === el.dataset.ev)); });
+}
+
+// ---------- 予定(月カレンダー) ----------
+async function viewMonth() {
   const [y, m] = S.calMonth.split('-').map(Number);
   const first = new Date(y, m - 1, 1), start = new Date(y, m - 1, 1 - first.getDay());
   const days = [...Array(42)].map((_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
@@ -671,13 +738,14 @@ async function viewCal() {
     }).join('');
     return `<div class="wk"><div class="bg">${bg}</div><div class="lay">${bars}</div></div>`;
   }).join('');
-  $('#view').innerHTML = `<div class="card">
+  $('#view').innerHTML = `${calTabs('month')}<div class="card">
     <div class="calhead">
       <div><button class="btn out sm" id="prev">‹</button> <b>${L === 'ja' ? y + '年' + m + '月' : m + '/' + y}</b> <button class="btn out sm" id="next">›</button> <button class="btn out sm" id="now">${t('thisMonth')}</button></div>
       ${S.me.can.edit ? '<button class="btn sm" id="add">+ スケジュール作成</button>' : ''}
     </div>
     <div class="calw"><div class="wh">${t('weekdays').split(',').map((w, i) => `<div class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</div>`).join('')}</div>${weeks}</div>
     <p class="muted">${t('calNote')}</p></div>`;
+  bindCalTabs();
   $('#prev').onclick = () => { S.calMonth = ym(new Date(y, m - 2, 1)); viewCal(); };
   $('#next').onclick = () => { S.calMonth = ym(new Date(y, m, 1)); viewCal(); };
   $('#now').onclick = () => { S.calMonth = ym(new Date()); viewCal(); };
@@ -686,10 +754,7 @@ async function viewCal() {
     const ev = e.target.closest('.bar'), day = e.target.closest('.d') || e.target.closest('.more');
     if (ev) return scheduleDetail(evs.find(x => x.id === ev.dataset.id));
     if (day) {
-      const ds = day.dataset.d, list = evs.filter(x => x.start.slice(0, 10) <= ds && x.end.slice(0, 10) >= ds);
-      modal(`<h2>${t('daySched', { d: ds })}</h2>${list.length ? list.map(evLine).join('') : `<p class="muted">${t('noSched')}</p>`}
-        <div class="row" style="margin-top:12px">${S.me.can.edit ? `<button class="btn" id="dadd">この日に追加</button>` : ''}<button class="btn out" onclick="closeModal()">${t('close')}</button></div>`);
-      if ($('#dadd')) $('#dadd').onclick = () => scheduleForm({ start: ds + 'T08:30', end: ds + 'T17:00' });
+      S.calDay = day.dataset.d; S.calMode = 'day'; return viewDay();
     }
   };
 }
