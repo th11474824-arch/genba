@@ -1737,20 +1737,23 @@ function docForm(type, d) {
   const multi = () => !!($('#d_multi') && $('#d_multi').checked);
   const sName = id => (S.sites.find(x => x.siteId === id) || {}).name || '(不明な案件)';
   const siteSel = v => multi() ? `<select class="i_s" style="display:block;width:100%;margin-bottom:4px;font-size:12px;padding:5px;color:var(--g)">${MS.map(id => `<option value="${esc(id)}" ${id === v ? 'selected' : ''}>📍 ${esc(sName(id))}</option>`).join('')}</select>` : '';
-  const rowHtml = it => `<tr><td>${siteSel(it.siteId || (tb.querySelector('tr:last-child .i_s') || {}).value || MS[0])}<input class="i_n" value="${esc(it.name || '')}" style="min-width:180px;display:block;width:100%;box-sizing:border-box"></td><td><input class="i_q" type="number" step="any" value="${esc(nz(it.qty, 1))}"></td>
-    <td><input class="i_u" value="${esc(it.unit || '')}"></td><td><input class="i_p" type="number" step="any" value="${esc(nz(it.price, ''))}"></td><td class="n i_a"></td><td><button class="btn out sm i_x">×</button></td></tr>`;
+  const nk2 = v => String(v || '').replace(/[\s\u3000【】\[\]()（）]/g, '');
+  const byName = n => { const k = nk2(n); if (k.length < 2) return ''; const h = MS.find(id => { const sn = nk2(sName(id)); return sn === k || sn.indexOf(k) >= 0 || k.indexOf(sn) >= 0; }); return h || ''; };
+  const siteOf = it => (it._auto || !it.siteId ? byName(it.name) : '') || it.siteId || (tb.querySelector('tr:last-child .i_s') || {}).value || MS[0];
+  const rowHtml = it => `<tr${it.noTax ? ' class="nt"' : ''}><td>${siteSel(siteOf(it)).replace('<select class="i_s"', `<select class="i_s" data-auto="${it.siteId && !it._auto ? '' : '1'}"`)}<input class="i_n" value="${esc(it.name || '')}" style="min-width:180px;display:block;width:100%;box-sizing:border-box"></td><td><input class="i_q" type="number" step="any" value="${esc(nz(it.qty, 1))}"></td>
+    <td><input class="i_u" value="${esc(it.unit || '')}"></td><td><input class="i_p" type="number" step="any" value="${esc(nz(it.price, ''))}"></td><td class="n i_a"></td><td style="white-space:nowrap"><button class="btn out sm i_x">×</button>${isE ? '' : `<label style="display:block;font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap"><input type="checkbox" class="i_nt" style="width:auto;vertical-align:-2px" ${it.noTax ? 'checked' : ''}>非課税</label>`}</td></tr>`;
   const val = (tr, c) => tr.querySelector(c).value;
-  const read = () => [...tb.querySelectorAll('tr')].map(tr => { const o = { name: val(tr, '.i_n'), qty: val(tr, '.i_q'), unit: val(tr, '.i_u'), price: val(tr, '.i_p') }; const sl = tr.querySelector('.i_s'); if (sl && multi()) o.siteId = sl.value; return o; });
+  const read = () => [...tb.querySelectorAll('tr')].map(tr => { const o = { name: val(tr, '.i_n'), qty: val(tr, '.i_q'), unit: val(tr, '.i_u'), price: val(tr, '.i_p') }; const sl = tr.querySelector('.i_s'); if (sl && multi()) { o.siteId = sl.value; if (sl.dataset.auto === '1') o._auto = true; } const nt = tr.querySelector('.i_nt'); if (nt && nt.checked) o.noTax = true; return o; });
   const recalc = () => {
-    let sub = 0;
-    tb.querySelectorAll('tr').forEach(tr => { const a = Math.floor((Number(val(tr, '.i_q')) || 0) * (Number(val(tr, '.i_p')) || 0)); sub += a; tr.querySelector('.i_a').textContent = num(a); });
-    const tax = Math.floor(sub * (Number($('#d_tax').value) || 0) / 100);
+    let sub = 0, ntx = 0;
+    tb.querySelectorAll('tr').forEach(tr => { const a = Math.floor((Number(val(tr, '.i_q')) || 0) * (Number(val(tr, '.i_p')) || 0)); sub += a; const nt = tr.querySelector('.i_nt'); if (nt && nt.checked) ntx += a; tr.style.background = nt && nt.checked ? '#f6f7f9' : ''; tr.querySelector('.i_a').textContent = num(a); });
+    const tax = Math.floor((sub - ntx) * (Number($('#d_tax').value) || 0) / 100);
     let per = '';
     if (multi() && MS.length > 1) {
       const by = {}; tb.querySelectorAll('tr').forEach(tr => { const sl = tr.querySelector('.i_s'); if (!sl) return; by[sl.value] = (by[sl.value] || 0) + Math.floor((Number(val(tr, '.i_q')) || 0) * (Number(val(tr, '.i_p')) || 0)); });
       per = `<div class="muted" style="font-size:12px;margin-bottom:2px">${MS.map(id => `${esc(sName(id))} ${yen(by[id] || 0)}`).join(' / ')}(税抜)</div>`;
     }
-    $('#d_sum').innerHTML = `${per}小計 ${yen(sub)} / 消費税 ${yen(tax)} / <b style="font-size:17px">合計 ${yen(sub + tax)}</b>`;
+    $('#d_sum').innerHTML = `${per}${ntx ? `課税 ${yen(sub - ntx)} / 消費税 ${yen(tax)} / 非課税(立替など) ${yen(ntx)}` : `小計 ${yen(sub)} / 消費税 ${yen(tax)}`} / <b style="font-size:17px">合計 ${yen(sub + tax)}</b>`;
   };
   const redraw = () => { const its = read(); tb.innerHTML = its.map(rowHtml).join(''); recalc(); drawX(); };
   // Excelの明細を追加(まとめ請求では、下で選んだ案件の行として追加)
@@ -1796,7 +1799,7 @@ function docForm(type, d) {
   }
   let billType = d.billType === '出来高' ? '出来高' : '';
   drawMS(); tb.innerHTML = items.map(rowHtml).join(''); drawX();
-  tb.oninput = recalc; tb.onchange = e => { if (e.target.classList.contains('i_s')) recalc(); }; $('#d_tax').oninput = recalc;
+  tb.oninput = recalc; tb.onchange = e => { if (e.target.classList.contains('i_s')) { e.target.dataset.auto = ''; recalc(); } if (e.target.classList.contains('i_nt')) recalc(); }; $('#d_tax').oninput = recalc;
   tb.onclick = e => { if (e.target.classList.contains('i_x')) { e.target.closest('tr').remove(); recalc(); } };
   $('#d_add').onclick = () => { tb.insertAdjacentHTML('beforeend', rowHtml({ qty: 1, unit: '', price: '' })); recalc(); };
   recalc();
@@ -1889,6 +1892,7 @@ function parseEstimateSheet(ws) {
   // 宛名(「御中」の左)
   const pTo = find(/^御中$/);
   if (pTo) { const row = A[pTo[0]]; for (let c = pTo[1] - 1; c >= 0; c--) { const v = txt(row[c]); if (v) { o.client = v; break; } } }
+  else { const p2 = find(/.+御中$/); if (p2) o.client = txt(A[p2[0]][p2[1]]).replace(/[\s\u3000]*御中$/, '').trim(); }
   o.title = nextVal(find(/^名称/)) || nextVal(find(/^(件名|工事名|工事件名)[:：]?$/));
   o.place = nextVal(find(/場所[:：]?$/));
   const pPer = find(/受注後$/); o.period = pPer ? nextVal(pPer, /^日間$/) : '';
@@ -1907,11 +1911,18 @@ function parseEstimateSheet(ws) {
   // 見出しが結合セルのときは、結合の範囲内で値の入っている列を読む(Excelの見積・請求書は数量などの欄が結合されていることが多い)
   const span = c => { const m = (ws['!merges'] || []).find(g => g.s.r <= hr && g.e.r >= hr && g.s.c <= c && g.e.c >= c); return m ? [m.s.c, m.e.c] : [c, c]; };
   const cell = (row, c) => { if (c < 0) return ''; const [a, b] = span(c); for (let k = a; k <= b; k++) if (row[k] !== '' && row[k] != null) return row[k]; return ''; };
+  let afterTax = false;
   for (let r = hr + 1; r < A.length; r++) {
     const row = A[r] || [], all = row.map(nz2).join('');
     // 「合計」「消費税」「御請求金額」などの行で終わり。「小計」の行は飛ばして続きを読む(小計の下の交通費・諸経費なども明細に入れる)
     const nmv = nz2(cell(row, cN)), cells = row.map(nz2);
-    if (/^(総?合計|消費税|税込|御?請求(金)?額|今回(御)?請求|差引)/.test(nmv) || cells.some((v, c) => c !== cN && /^(総?合計|消費税|消費税\d+[%％]?|御?請求(金)?額)$/.test(v))) break;
+    if (/^(総?合計|税込|御?請求(金)?額|今回(御)?請求|差引)/.test(nmv) || cells.some((v, c) => c !== cN && /^(総?合計(金額)?|御?請求(金)?額)$/.test(v))) break;
+    // 消費税の行:税率を読み、ここから下の明細は消費税の対象外(立替の交通費など)として読む
+    if (/^消費税/.test(nmv) || cells.some((v, c) => c !== cN && /^消費税(\d+[%％])?$/.test(v))) {
+      const m = /消費税(\d+)/.exec(nmv); const rv = row.find((v, c) => c !== cN && typeof v === 'number' && v > 0 && v < 1);
+      if (m) o.taxRate = m[1]; else if (rv) o.taxRate = String(Math.round(rv * 100));
+      afterTax = true; continue;
+    }
     if (/^(小計|計)$/.test(nmv) || cells.some((v, c) => c !== cN && /^小計$/.test(v))) continue;
     if (!all) continue;
     // 数字の後ろに単位が付いている(例:「3人工」「2.5日」)ときも数字を読む
@@ -1920,11 +1931,12 @@ function parseEstimateSheet(ws) {
     const name = String(vN == null ? '' : vN).replace(/[\s\u3000]+$/, '').replace(/^ +/, '');
     let qty = vQ === '' ? '' : num0(vQ); let unit = cU >= 0 ? txt(cell(row, cU)) : '';
     if (!unit && typeof vQ === 'string') unit = vQ.normalize('NFKC').replace(/[\d.,\s-]/g, ''); // 「3人工」→ 単位「人工」
+    if (/^[エ工]$/.test(unit)) unit = '人工'; // 「1エ」「1工」は人工
     let price = cP >= 0 ? num0(cell(row, cP)) : 0; const amount = cA >= 0 ? num0(cell(row, cA)) : 0;
     if (!price && amount) price = qty ? Math.round(amount / qty) : amount; // 金額だけの行(1式など)は単価=金額÷数量
     if (!qty && price && amount) qty = Math.round(amount / price * 100) / 100; // 数量が読めないときは 金額÷単価
     if (!name && !price) continue;
-    o.items.push({ name: name, qty: qty === '' ? (price ? 1 : '') : qty, unit: unit, price: price || '' });
+    o.items.push(Object.assign({ name: name, qty: qty === '' ? (price ? 1 : '') : qty, unit: unit, price: price || '' }, afterTax ? { noTax: true } : {}));
   }
   if (!o.items.length) throw new Error('明細の行が見つかりませんでした');
   return o;
@@ -2092,20 +2104,23 @@ async function printInvoice(d) {
   const c = S.settings || {};
   const R = 'class="r"', jd = s => { const p = String(s || '').split('-'); return p.length === 3 ? `${p[0]}年${Number(p[1])}月${Number(p[2])}日` : ''; };
   // 複数案件をまとめた請求書は、案件ごとに見出しと小計を付ける
-  let body = d.items;
-  const sids = [...new Set(d.items.map(i => i.siteId).filter(Boolean))];
+  const taxItems = d.items.filter(i => !i.noTax), ntItems = d.items.filter(i => i.noTax);
+  const taxSub = taxItems.reduce((t, i) => t + (Number(i.amount) || 0), 0);
+  let body = taxItems;
+  const sids = [...new Set(taxItems.map(i => i.siteId).filter(Boolean))];
   if (sids.length > 1) {
     const nm = id => (S.sites.find(x => x.siteId === id) || {}).name || '';
     body = [];
     sids.forEach(id => {
-      const its = d.items.filter(i => i.siteId === id);
+      const its = taxItems.filter(i => i.siteId === id);
       body.push({ name: '■ ' + nm(id), head: true });
       body = body.concat(its);
       body.push({ name: nm(id) + ' 計', st: true, amount: its.reduce((t, i) => t + (Number(i.amount) || 0), 0) });
     });
   }
   const items = [{ name: d.title, head: true }].concat(body);
-  const ITEM_ROWS = Math.max(11, items.length), AFTER_ROWS = 7;
+  const ntHead = ntItems.length && !/^【/.test(ntItems[0].name);
+  const ITEM_ROWS = Math.max(11, items.length), AFTER_ROWS = Math.max(0, 7 - ntItems.length - (ntHead ? 1 : 0));
   // 単価・金額のない行(出来高の内訳などの説明行)は数字を空欄にする
   const row = i => { if (i.st) return `<tr><td class="nm" style="text-align:right">${esc(i.name)}</td><td></td><td></td><td></td><td ${R}>${num(i.amount)}</td></tr>`;
     const h = i.head || (!Number(i.price) && !Number(i.amount)); return `<tr><td class="nm${i.head ? ' hd' : ''}">${esc(i.name || '')}</td><td ${R}>${h ? '' : esc(i.qty)}</td><td class="c">${h ? '' : esc(i.unit)}</td><td ${R}>${h ? '' : num(i.price)}</td><td ${R}>${h ? '' : num(i.amount)}</td></tr>`; };
@@ -2153,8 +2168,9 @@ async function printInvoice(d) {
     <table>
       <tr><th style="width:57%">工事名称</th><th style="width:7%">数量</th><th style="width:7%">単位</th><th style="width:14.5%">単 価</th><th style="width:14.5%">金 額</th></tr>
       ${items.map(row).join('')}${blank(ITEM_ROWS - items.length)}
-      <tr class="sub"><td class="lb">小　計</td><td></td><td></td><td></td><td ${R}>${num(d.subtotal)}</td></tr>
+      <tr class="sub"><td class="lb">小　計</td><td></td><td></td><td></td><td ${R}>${num(taxSub)}</td></tr>
       <tr class="tax"><td class="lb">消費税</td><td class="c">${esc(d.taxRate)}</td><td class="c">%</td><td></td><td ${R}>${num(d.tax)}</td></tr>
+      ${ntHead ? '<tr><td class="nm hd">【非課税】</td><td></td><td></td><td></td><td></td></tr>' : ''}${ntItems.map(row).join('')}
       ${blank(AFTER_ROWS)}
       <tr class="tot"><td></td><td colspan="2" class="c">合計金額</td><td colspan="2" ${R}>¥${num(d.total)}</td></tr>
     </table>
