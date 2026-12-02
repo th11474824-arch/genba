@@ -1311,10 +1311,11 @@ async function viewAdmin() {
   const users = S.me.can.users ? (u0 || []) : null;
   const comps = users ? (k0 || []) : [];
   const ROLE = { admin: '管理者', office: '事務', foreman: '職長', worker: '職人', pending: '承認待ち', disabled: '停止' };
-  // 承認待ち(LINE登録)と同じ名前の「未連携(手動追加)」の人を探す(空白の有無は無視)
-  const nk = n => String(n || '').replace(/[\s\u3000]/g, '');
+  // LINE登録の人と同じ名前の「未連携(手動追加)」の人を探す
+  // 空白(半角・全角・見えない空白)の有無、全角/半角の違い(Ａ/A・ｶ/カ)は無視して比べる
+  const nk = n => String(n || '').normalize('NFKC').replace(/[\s\u3000\u200B-\u200D\u2060\uFEFF・･.．]/g, '').toLowerCase();
   const sameName = {};
-  (users || []).filter(u => u.line && u.role === 'pending').forEach(p => {
+  (users || []).filter(u => u.line && u.role !== 'disabled' && u.userId !== S.me.userId).forEach(p => {
     const m = users.filter(u => !u.line && u.role !== 'disabled' && nk(u.name) === nk(p.name));
     if (m.length) sameName[p.userId] = m;
   });
@@ -1348,7 +1349,7 @@ async function viewAdmin() {
       ${S.clients.map(c => `<tr><td><input type="color" data-cc="${esc(c.name)}" value="${esc(c.color || '#3b82f6')}" style="width:56px;height:36px;padding:2px"></td><td>${esc(c.name)}</td><td class="n">${c.sites}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">まだありません(案件で元請を入れると自動で追加されます)</td></tr>'}
       </table></div></div>
     ${users ? `<div class="card"><div class="calhead"><h2 style="margin:0">ユーザーと権限(管理者・事務)</h2><button class="btn sm" id="uadd">+ 作業員を追加</button></div>
-      ${matchIds.map(pid => { const p = users.find(u => u.userId === pid); return `<div class="samebox"><div><b>${esc(p.name)}</b> さんがLINEから申請しています。同じ名前の手動登録があります。<br><span class="muted">本人なら、紐付けると1人にまとまり、手動登録の権限(${esc(ROLE[sameName[pid][0].role])})で承認されます。記録も引き継がれます。</span></div><button class="btn sm" data-same="${esc(pid)}">紐付ける</button></div>`; }).join('')}
+      ${matchIds.map(pid => { const p = users.find(u => u.userId === pid); return `<div class="samebox"><div><b>${esc(p.name)}</b> さんが${p.role === 'pending' ? 'LINEから申請しています' : 'LINEで登録済みです'}。同じ名前の手動登録(${sameName[pid].map(m => esc(m.name)).join('、')})があります。<br><span class="muted">本人なら、紐付けると1人にまとまり、手動登録の権限(${esc(ROLE[sameName[pid][0].role])})で承認されます。記録も引き継がれます。</span></div><button class="btn sm" data-same="${esc(pid)}">紐付ける</button></div>`; }).join('')}
       <p class="muted">LINEから登録した人は「承認待ち」です。権限を選ぶと即反映されます。LINEを使わない人は「+ 作業員を追加」で名前だけ登録できます(予定の担当・代理の日報・給料計算・出勤簿に出ます)。</p>
       <div class="row" style="flex-wrap:wrap;align-items:flex-end;margin-bottom:6px"><div style="flex:0 1 260px"><label>所属会社で表示</label><select id="uf_co"><option value="">すべての会社</option>${comps.map(c => `<option ${c.name === UF ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__none" ${UF === '__none' ? 'selected' : ''}>(未設定)</option></select></div></div>
       <div class="scroll"><table><tr><th>氏名</th><th>所属会社</th><th>LINE</th><th>権限</th><th>日当(円)</th><th>給料らくだ社員コード</th><th>登録日時</th></tr>
