@@ -67,6 +67,13 @@
   @media(min-width:700px){.modal{align-items:center}.modal .box{border-radius:16px}}
   .chips{display:flex;flex-wrap:wrap;gap:6px}.chips label{display:flex;align-items:center;gap:4px;margin:0;padding:6px 10px;border:1px solid #cfd8d3;border-radius:99px;color:var(--txt);font-size:14px}
   .chips input{width:auto}
+  #errbox{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
+  #errbox .eb{background:#fff;border-radius:16px;padding:22px 20px 16px;max-width:340px;width:100%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.3);border-top:6px solid #d93025}
+  #errbox .ei{font-size:40px;line-height:1}
+  #errbox .em{font-size:16px;font-weight:700;color:#222;margin:10px 0 16px;white-space:pre-wrap;word-break:break-word}
+  #errbox button{width:100%;background:#d93025;color:#fff;border:0;border-radius:10px;padding:12px;font-size:16px;font-weight:700}
+  @keyframes ebShake{0%,100%{transform:translateX(0)}15%,55%{transform:translateX(-10px)}35%,75%{transform:translateX(10px)}}
+  #errbox.shake .eb{animation:ebShake .45s ease}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:30;max-width:90%}
   .list-item{padding:10px 0;border-bottom:1px solid var(--line)}
   .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle;margin-right:4px}
@@ -146,6 +153,7 @@
 <nav id="tabs"></nav>
 <main id="view"><div class="card">読み込み中…</div></main>
 <div id="toast"></div>
+<div id="errbox" role="alertdialog" aria-live="assertive"><div class="eb"><div class="ei">⚠️</div><div class="em" id="errmsg"></div><button type="button" id="errok">OK</button></div></div>
 <div id="print"></div>
 
 <script>
@@ -511,7 +519,16 @@ async function apiFlush() {
     items.forEach((it, i) => { const r = j.results[i] || { ok: false, error: '応答がありません' }; r.ok ? it.resolve(r.data) : it.reject(new Error(r.error)); });
   } catch (e) { items.forEach(it => it.reject(e)); }
 }
-async function run(fn) { try { return await fn(); } catch (e) { toast(tErr(e.message)); } }
+// エラーは画面の中央に大きく出して、スマホを振動させる(iPhoneは振動の機能がないため、揺れる表示だけ)
+function showErr(msg) {
+  const b = $('#errbox'); $('#errmsg').textContent = msg;
+  b.style.display = 'flex'; b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
+  try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
+  const close = () => { b.style.display = 'none'; };
+  $('#errok').onclick = close; b.onclick = e => { if (e.target === b) close(); };
+  setTimeout(() => $('#errok').focus(), 50);
+}
+async function run(fn) { try { return await fn(); } catch (e) { showErr(tErr(e.message)); } }
 
 // ---------- 起動 ----------
 (async function init() {
@@ -907,7 +924,7 @@ async function viewReport() {
     <label>${t('project')} *</label><select id="r_site"><option value="">${t('select')}</option>${siteOptions(att.siteId || (today.schedules[0] || {}).siteId, false, siteTop)}</select>
     <label>${t('inout')}</label><div class="row"><input type="time" id="r_s" value="${esc(att.clockIn || '08:00')}"><input type="time" id="r_e" value="${esc(att.clockOut || '17:00')}"></div>
     <div class="row"><div><label>${t('ot')}</label><select id="r_ot">${[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8].map(v => `<option value="${v}">${v ? t('hoursN', { n: v }) : t('nobody')}</option>`).join('')}</select></div><div><label>${t('nightOt')}</label><select id="r_nt">${[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8].map(v => `<option value="${v}">${v ? t('hoursN', { n: v }) : t('nobody')}</option>`).join('')}</select></div></div>
-    <label>${t('content')} *</label><select id="r_c">${workOptions('')}</select>
+    <label>${t('content')}</label><select id="r_c">${workOptions('')}</select>
     <label>${t('bento')}</label><div class="seg" id="r_bento" style="margin-bottom:0"><button type="button" data-bt="○">${t('bentoYes')}</button><button type="button" data-bt="✕" class="on">${t('bentoNo')}</button></div>
     <label>${t('expense')}</label><div class="row"><select id="r_xt"><option value="">${t('ex_なし')}</option>${['駐車場代', '高速代', 'ガソリン代', '材料費', 'その他'].map(x => `<option value="${x}">${t('ex_' + x)}</option>`).join('')}</select>
     <input type="number" id="r_xa" placeholder="${t('amountPh')}" inputmode="numeric"></div>
@@ -1462,7 +1479,7 @@ async function viewAdmin() {
     const askCompany = (title, val) => new Promise(res => {
       modal(`<h2>${esc(title)}</h2><label>所属会社名 *</label><input id="co_name" value="${esc(val || '')}" placeholder="例:○○工業(協力会社)">
         <div class="row" style="margin-top:14px"><button class="btn" id="co_ok">保存</button><button class="btn out" id="co_cancel">キャンセル</button></div>`);
-      $('#co_ok').onclick = () => { const v = $('#co_name').value.trim(); if (!v) { toast('所属会社名を入力してください'); return; } closeModal(); res(v); };
+      $('#co_ok').onclick = () => { const v = $('#co_name').value.trim(); if (!v) { showErr('所属会社名を入力してください'); return; } closeModal(); res(v); };
       $('#co_cancel').onclick = () => { closeModal(); res(null); };
     });
     $('#uf_co').onchange = e => { S.userCo = e.target.value; viewAdmin(); };
@@ -1508,7 +1525,7 @@ async function viewAdmin() {
       };
     }));
     document.querySelectorAll('[data-n]').forEach(inp => inp.onchange = () => run(async () => {
-      if (!inp.value.trim()) { toast('氏名を入力してください'); return; }
+      if (!inp.value.trim()) { showErr('氏名を入力してください'); return; }
       await api('setUser', { userId: inp.dataset.n, name: inp.value });
       const m = S.members.find(x => x.userId === inp.dataset.n); if (m) m.name = inp.value.trim();
       toast('氏名を変更しました');
@@ -2020,7 +2037,7 @@ async function importEstimateXls(file, type) {
       <div class="row" style="margin-top:12px"><button class="btn" id="im_go">次へ</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
     $('#im_go').onclick = () => run(async () => {
       let siteId = $('#im_site').value;
-      if (!siteId) { toast('案件を選んでください'); return; }
+      if (!siteId) { showErr('案件を選んでください'); return; }
       if (siteId === '__new') {
         const st = await api('saveSite', { name: o.title || o.place || '(Excel読み込み)', client: o.client || '', address: o.place || '', status: isE ? '見積中' : '進行中', contractType: '請負' });
         S.sites = await api('sites'); siteId = st.siteId;
