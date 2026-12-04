@@ -1118,8 +1118,9 @@ async function viewAgg() {
   const load = async () => {
     // 集計・見積請求の状況・給料計算・前払いの承認待ちを1回の通信でまとめて取得
     const M = S.me.can.money;
-    const [a, cs, pr, pend0] = await Promise.all([run(() => api('aggregate', { month })),
-      M ? run(() => api('costSummary', { includeDone: true })) : null, M ? run(() => api('payroll', { month })) : null, M ? run(() => api('advances', { status: '申請中' })) : null]);
+    const rsD = S.rsDate || ymd(new Date());
+    const [a, cs, pr, pend0, rs0] = await Promise.all([run(() => api('aggregate', { month })),
+      M ? run(() => api('costSummary', { includeDone: true })) : null, M ? run(() => api('payroll', { month })) : null, M ? run(() => api('advances', { status: '申請中' })) : null, run(() => api('reportStatus', { date: rsD }))]);
     if (!a || S.tab !== 'agg' || S.aggSub === 'roster') return; // 途中で出勤簿に切り替えたときは上書きしない
     const pend = M ? pend0 || [] : [];
     const st = {}; (cs ? cs.rows : []).forEach(r => { st[r.siteId] = r; });
@@ -1141,7 +1142,7 @@ async function viewAgg() {
         <div class="stat">総労働時間<b>${a.totals.hours}h</b></div>
         <div class="stat">稼働人数<b>${a.totals.workers}人</b></div>
         <div class="stat">経費合計<b>${yen(a.totals.expense)}</b></div>
-      </div>${(a.totals.notYetToday || []).length ? `<p style="margin:8px 0 0"><span class="pill" style="background:#fde8e8;color:#b91c1c">今日の日報 未提出</span> ${esc(a.totals.notYetToday.join('、'))}<span class="muted">(今日の予定の担当者のうち)</span></p>` : ''}
+      </div><div id="rsBox">${rsHtml(rs0, rsD)}</div>
       <p class="muted">最終更新 ${esc(a.updatedAt)}(30秒ごとに自動更新)。人工・労働時間は日報(入退場時間−休憩)から計算しています。</p>
       <div style="max-width:300px"><label>所属会社で絞り込み(給料計算・作業員別)</label><select id="aco"><option value="">すべての会社</option>${coList.map(c => `<option ${c === CO ? 'selected' : ''}>${esc(c)}</option>`).join('')}<option value="__none" ${CO === '__none' ? 'selected' : ''}>(未設定)</option></select></div></div>
       ${pend.length ? `<div class="card" style="border:2px solid #f0b429"><h2>前払い申請 承認待ち(${pend.length}件)</h2>
@@ -1151,8 +1152,8 @@ async function viewAgg() {
       ${pr ? `<div class="card"><div class="calhead"><h2 style="margin:0">給料計算(${month})${coLabel ? ' / ' + esc(coLabel) : ''}</h2><span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" id="rakuda">給料らくだ用CSV(KINTAI6.CSV)</button><button class="btn out sm" id="paycsv">CSV</button></span></div>
         <div class="stats"><div class="stat">基本給 合計<b>${yen(prT.base)}</b></div><div class="stat">残業代 合計<b>${yen(prT.otPay + prT.nightPay)}</b></div>
           <div class="stat">総支給 合計<b>${yen(prT.gross)}</b></div><div class="stat">前払い 合計<b>${yen(prT.advance)}</b></div><div class="stat">弁当 合計<b>${prT.bentoCount}食</b></div><div class="stat">差引支給額 合計<b>${yen(prT.net)}</b></div></div>
-        <div class="scroll" style="margin-top:10px"><table><tr><th>氏名</th><th>所属会社</th><th class="n">出勤日数</th><th class="n">日当</th><th class="n">基本給</th><th class="n">残業</th><th class="n">残業代</th><th class="n">深夜残業</th><th class="n">深夜残業代</th><th class="n">総支給</th><th class="n">前払い</th><th class="n">差引支給額</th><th class="n">弁当</th></tr>
-        ${prRows.map(r => `<tr class="click" data-pay="${pr.rows.indexOf(r)}"><td>${esc(r.name)}</td><td>${esc(r.company || '—')}</td><td class="n">${r.days}日</td><td class="n ${r.noWage ? 'neg' : ''}">${r.noWage ? '未設定' : num(r.wage) + (r.wageSrc === 'company' ? '<br><span class="muted" style="font-size:11px">会社単価</span>' : '')}</td><td class="n">${num(r.base)}</td>
+        <div class="scroll" style="margin-top:10px"><table><tr><th>氏名</th><th>所属会社</th><th class="n">出勤日数</th><th class="n">日当/月給</th><th class="n">基本給</th><th class="n">残業</th><th class="n">残業代</th><th class="n">深夜残業</th><th class="n">深夜残業代</th><th class="n">総支給</th><th class="n">前払い</th><th class="n">差引支給額</th><th class="n">弁当</th></tr>
+        ${prRows.map(r => `<tr class="click" data-pay="${pr.rows.indexOf(r)}"><td>${esc(r.name)}</td><td>${esc(r.company || '—')}</td><td class="n">${r.days}日</td><td class="n ${r.noWage ? 'neg' : ''}">${r.noWage ? '未設定' : num(r.wage) + (r.monthly ? '<br><span class="muted" style="font-size:11px">月給</span>' : r.wageSrc === 'company' ? '<br><span class="muted" style="font-size:11px">会社単価</span>' : '')}</td><td class="n">${num(r.base)}</td>
           <td class="n">${r.otHours}h</td><td class="n">${num(r.otPay)}</td><td class="n">${r.nightHours}h</td><td class="n">${num(r.nightPay)}</td><td class="n">${num(r.gross)}</td>
           <td class="n">${r.advance ? '−' + num(r.advance) + (r.advCount > 1 ? `<br><span class="muted" style="font-size:11px">${r.advCount}回</span>` : '') : '0'}</td>
           <td class="n"><b class="${r.net < 0 ? 'neg' : ''}">${num(r.net)}</b></td><td class="n">${r.bentoCount}食</td></tr>`).join('') || '<tr><td colspan="13" class="muted">この月の勤務はありません</td></tr>'}</table></div>
@@ -1167,6 +1168,7 @@ async function viewAgg() {
       ${table('元請別', 'clients', ['元請', '延べ人工', '労働時間(h)', '現場数', '経費(円)'], a.clients.map(c => [c.client, c.manDays, c.hours, c.sites, c.expense]))}
       ${table('日別の出勤人数', 'daily', ['日付', '人数'], a.daily.map(d => [d.date, d.people]))}`;
     $('#am').onchange = e => { S.aggMonth = e.target.value; viewAgg(); };
+    bindRs();
     $('#aco').onchange = e => { S.aggCo = e.target.value; viewAgg(); };
     bindAggSeg();
     document.querySelectorAll('[data-csv]').forEach(b => b.onclick = () => csv(b.dataset.csv));
@@ -1200,10 +1202,52 @@ async function viewAgg() {
   if (S.tab !== 'agg' || S.aggSub === 'roster') return; // 読み込み中に出勤簿へ切り替えた
   clearInterval(S.timer); S.timer = setInterval(load, 30000);
 }
+// 日報の提出状況(日付を選べる)
+function rsHtml(rs, d) {
+  if (!rs) return '';
+  S.rsLast = rs;
+  const md = d.slice(5).replace('-', '/'), W = '日月火水木金土'[new Date(d + 'T00:00:00').getDay()], isT = d === ymd(new Date());
+  const ppl = (a, f, st) => a.map(x => `<span class="pill" style="${st};margin:2px 4px 2px 0;display:inline-block">${esc(x.name)}${f(x) ? `<span style="font-weight:400;font-size:11px"> ${esc(f(x))}</span>` : ''}</span>`).join('');
+  return `<div style="margin-top:12px;border:1px solid #e5e7eb;border-radius:12px;padding:10px 12px">
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><b>日報の提出状況</b>
+      <button class="btn out sm" id="rsPrev" type="button">‹</button><input type="date" id="rsDate" value="${esc(d)}" style="width:auto;padding:6px"><button class="btn out sm" id="rsNext" type="button">›</button>
+      ${isT ? '<span class="muted" style="font-size:12px">(今日)</span>' : `<button class="btn out sm" id="rsToday" type="button">今日</button>`}</div>
+    <p style="margin:8px 0 4px"><span class="pill" style="background:#fde8e8;color:#b91c1c">未提出 ${rs.notYet.length}人</span> <span class="muted" style="font-size:12px">${md}(${W})</span></p>
+    <div>${rs.notYet.length ? (() => { // 所属会社ごと(「所属会社の一覧」の順、所属なしは最後)
+        const ord = S.companyOrder || [], cos = [...new Set(rs.notYet.map(x => x.company || ''))]
+          .sort((a, b) => (!a) - (!b) || ((ord.indexOf(a) + 1 || 999) - (ord.indexOf(b) + 1 || 999)) || a.localeCompare(b, 'ja'));
+        return cos.map(c => { const g = rs.notYet.map((x, i) => [x, i]).filter(([x]) => (x.company || '') === c);
+          return `<div style="margin:6px 0 2px"><span style="font-size:12px;font-weight:700;color:#555">${esc(c || '所属会社なし')}</span> <span class="muted" style="font-size:11px">${g.length}人</span></div>`
+            + g.map(([x, i]) => `<button type="button" class="pill" data-ny="${i}" style="background:#fff1f1;color:#b91c1c;border:1px solid #f5c2c2;margin:2px 4px 2px 0;font-size:14px;cursor:pointer">${esc(x.name)}</button>`).join(''); }).join('');
+      })()
+      + '<div class="muted" style="font-size:11px;margin-top:4px">名前をタップすると、その日の予定が出ます</div>'
+      : '<span class="muted">全員提出済みです 👍</span>'}</div>
+    <p style="margin:10px 0 4px"><span class="pill" style="background:#e7f5ee;color:#1e6b46">提出済 ${rs.submitted.length}人</span></p>
+    <div>${rs.submitted.length ? ppl(rs.submitted, x => x.sites.join('・') + (x.planned ? '' : '(予定外)'), 'background:#f2faf6;color:#1e6b46') : '<span class="muted">まだいません</span>'}</div>
+    ${rs.offs.length ? `<p style="margin:10px 0 4px"><span class="pill" style="background:#f1f5f9;color:#475569">🌙 休み ${rs.offs.length}人</span></p><div>${ppl(rs.offs, x => x.reason, 'background:#f8fafc;color:#475569')}</div>` : ''}
+  </div>`;
+}
+function nyDetail(x, d) {
+  const md = d.slice(5).replace('-', '/');
+  modal(`<h2>${esc(x.name)} さんの ${md} の予定</h2>${x.company ? `<p class="muted" style="margin-top:-6px">${esc(x.company)}</p>` : ''}
+    ${x.plans.length ? x.plans.map(p => `<div class="list-item"><b style="font-size:16px">📍 ${esc(p.site || p.title)}</b>${p.status === '仮' ? ' <span class="pill tmp">仮</span>' : ''}
+      <br><span class="muted">${esc([p.client, p.time, p.site && p.title ? p.title : ''].filter(Boolean).join(' / '))}</span>${p.address ? `<br><span class="muted" style="font-size:12px">${esc(p.address)}</span>` : ''}</div>`).join('')
+      : '<p style="font-size:16px">この日の予定はありません</p><p class="muted">予定に入っていませんが、日報も休みの登録もありません。</p>'}
+    <div class="row" style="margin-top:14px"><button class="btn out" onclick="closeModal()">閉じる</button></div>`);
+}
+function bindRs() {
+  document.querySelectorAll('[data-ny]').forEach(b => b.onclick = () => nyDetail(S.rsLast.notYet[Number(b.dataset.ny)], S.rsLast.date));
+  const go = d => { if (!d) return; S.rsDate = d; run(async () => { const rs = await api('reportStatus', { date: d }); if ($('#rsBox') && S.rsDate === d) { $('#rsBox').innerHTML = rsHtml(rs, d); bindRs(); } }); };
+  const sh = n => { const x = new Date($('#rsDate').value + 'T00:00:00'); x.setDate(x.getDate() + n); return ymd(x); };
+  if (!$('#rsDate')) return;
+  $('#rsDate').onchange = e => go(e.target.value);
+  $('#rsPrev').onclick = () => go(sh(-1)); $('#rsNext').onclick = () => go(sh(1));
+  if ($('#rsToday')) $('#rsToday').onclick = () => go(ymd(new Date()));
+}
 // 給料の日ごとの内訳
 function payDetail(r, month) {
   modal(`<h2>${esc(r.name)} さんの給料内訳(${esc(month)})</h2>
-    <table><tr><td>基本給(${r.days}日 × ${num(r.wage)}円${r.wageSrc === 'company' ? '・' + esc(r.company) + 'の会社単価' : ''})</td><td class="n">${num(r.base)}</td></tr>
+    <table><tr><td>${r.monthly ? `基本給(月給・出勤${r.days}日)` : `基本給(${r.days}日 × ${num(r.wage)}円${r.wageSrc === 'company' ? '・' + esc(r.company) + 'の会社単価' : ''})`}</td><td class="n">${num(r.base)}</td></tr>
     <tr><td>残業代(${r.otHours}h × ${num(r.otUnit)}円)</td><td class="n">${num(r.otPay)}</td></tr>
     <tr><td>深夜残業代(${r.nightHours}h × ${num(r.nightUnit)}円)</td><td class="n">${num(r.nightPay)}</td></tr>
     <tr><td><b>総支給</b></td><td class="n"><b>${num(r.gross)}</b></td></tr>
@@ -1425,11 +1469,13 @@ async function viewAdmin() {
       ${matchIds.map(pid => { const p = users.find(u => u.userId === pid); return `<div class="samebox"><div><b>${esc(p.name)}</b> さんが${p.role === 'pending' ? 'LINEから申請しています' : 'LINEで登録済みです'}。同じ名前の手動登録(${sameName[pid].map(m => esc(m.name)).join('、')})があります。<br><span class="muted">本人なら、紐付けると1人にまとまり、手動登録の権限(${esc(ROLE[sameName[pid][0].role])})で承認されます。記録も引き継がれます。</span></div><button class="btn sm" data-same="${esc(pid)}">紐付ける</button></div>`; }).join('')}
       <p class="muted">LINEから登録した人は「承認待ち」です。権限を選ぶと即反映されます。LINEを使わない人は「+ 作業員を追加」で名前だけ登録できます(予定の担当・代理の日報・給料計算・出勤簿に出ます)。</p>
       <div class="row" style="flex-wrap:wrap;align-items:flex-end;margin-bottom:6px"><div style="flex:0 1 260px"><label>所属会社で表示</label><select id="uf_co"><option value="">すべての会社</option>${comps.map(c => `<option ${c.name === UF ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__none" ${UF === '__none' ? 'selected' : ''}>(未設定)</option></select></div></div>
-      <div class="scroll"><table><tr><th>氏名</th><th>所属会社</th><th>LINE</th><th>権限</th><th>日当(円)</th><th>給料らくだ社員コード</th><th>登録日時</th></tr>
+      <div class="scroll"><table><tr><th>氏名</th><th>所属会社</th><th>LINE</th><th>権限</th><th>日当 / 月給(円)</th><th>給料らくだ社員コード</th><th>登録日時</th></tr>
       ${shown.map(u => `${groupRow(u)}<tr><td><input data-n="${esc(u.userId)}" value="${esc(u.name)}" style="width:130px">${u.userId === S.me.userId ? '<span class="muted">(自分)</span>' : (!S.me.can.admin && u.role === 'admin') ? '' : `<br><button class="linkbtn" data-del="${esc(u.userId)}">この人を削除</button>`}</td>
         <td>${coSel(u.company, `data-co="${esc(u.userId)}"`)}</td>
         <td>${sameName[u.userId] ? `<span style="color:#b45309;font-weight:700;white-space:nowrap">同名の手動登録あり</span><br><button class="btn sm" style="background:#d97706" data-same="${esc(u.userId)}">紐付ける</button>` : u.line ? '<span class="muted">連携済</span>' : `<span style="color:#b45309">未連携</span><br><button class="btn out sm" data-lk="${esc(u.userId)}">LINEと紐付け</button>`}</td><td><select data-u="${esc(u.userId)}" style="width:auto" ${!S.me.can.admin && u.role === 'admin' ? 'disabled' : ''}>${Object.keys(ROLE).filter(k => S.me.can.admin || k !== 'admin' || u.role === 'admin').map(k => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${ROLE[k]}</option>`).join('')}</select></td>
-        <td><input type="number" data-w="${esc(u.userId)}" value="${esc(u.dailyWage || '')}" placeholder="例:18000" style="width:110px${coPrice[u.company] ? ';color:#9aa5a0;text-decoration:line-through' : ''}">${coPrice[u.company] ? `<br><span style="font-size:11px;color:var(--g);font-weight:700">会社単価 ${num(coPrice[u.company])}円 を適用</span>` : ''}</td><td><input data-ec="${esc(u.userId)}" value="${esc(u.empCode || '')}" placeholder="例:8" style="width:90px"></td><td>${esc(u.createdAt)}</td></tr>`).join('')}
+        <td style="white-space:nowrap"><span class="muted" style="font-size:11px">日当</span> <input type="number" data-w="${esc(u.userId)}" value="${esc(u.dailyWage || '')}" placeholder="例:18000" style="width:100px${coPrice[u.company] || Number(u.monthlyWage) ? ';color:#9aa5a0;text-decoration:line-through' : ''}">
+          <br><span class="muted" style="font-size:11px">月給</span> <input type="number" data-mw="${esc(u.userId)}" value="${esc(u.monthlyWage || '')}" placeholder="月給の人だけ" style="width:100px;margin-top:3px">
+          ${Number(u.monthlyWage) ? `<br><span style="font-size:11px;color:var(--g);font-weight:700">月給 ${num(u.monthlyWage)}円 を適用</span>` : coPrice[u.company] ? `<br><span style="font-size:11px;color:var(--g);font-weight:700">会社単価 ${num(coPrice[u.company])}円 を適用</span>` : ''}</td><td><input data-ec="${esc(u.userId)}" value="${esc(u.empCode || '')}" placeholder="例:8" style="width:90px"></td><td>${esc(u.createdAt)}</td></tr>`).join('')}
       </table></div>
       ${shown.length ? '' : '<p class="muted">この会社の人はいません</p>'}
       <h3>所属会社の一覧</h3>
@@ -1465,13 +1511,14 @@ async function viewAdmin() {
         <label>所属会社</label><select id="u_co"><option value="">(未設定)</option>${comps.map(c => `<option ${c.name === (UF && UF !== '__none' ? UF : '') ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ 新しい会社を入力…</option></select>
         <input id="u_co_new" placeholder="新しい所属会社名" style="display:none;margin-top:6px">
         <label>日当(円)</label><input type="number" id="u_wage" placeholder="例:18000">
+        <label>月給(円・月給の人だけ)</label><input type="number" id="u_mwage" placeholder="例:300000(入れると日当より優先)">
         <label>給料らくだ社員コード</label><input id="u_ec" placeholder="例:8">
         <p class="muted">LINEを使っていない人でも、予定の担当・職長や管理者からの代理の日報・給料計算・出勤簿に使えます。あとで本人がLINEで登録したら「LINEと紐付け」で1人にまとめられます(記録も引き継がれます)。</p>
         <div class="row" style="margin-top:14px"><button class="btn" id="u_save">追加</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
       $('#u_co').onchange = e => { $('#u_co_new').style.display = e.target.value === '__new' ? 'block' : 'none'; };
       $('#u_save').onclick = () => run(async () => {
         const co = $('#u_co').value === '__new' ? $('#u_co_new').value.trim() : $('#u_co').value;
-        const list = await api('addUser', { name: $('#u_name').value, role: $('#u_role').value, dailyWage: $('#u_wage').value, empCode: $('#u_ec').value, company: co });
+        const list = await api('addUser', { name: $('#u_name').value, role: $('#u_role').value, dailyWage: $('#u_wage').value, monthlyWage: $('#u_mwage').value, empCode: $('#u_ec').value, company: co });
         S.members = list.filter(u => ['admin', 'office', 'foreman', 'worker'].indexOf(u.role) >= 0).map(u => ({ userId: u.userId, name: u.name, company: u.company || '' }));
         closeModal(); toast('追加しました'); viewAdmin();
       });
@@ -1557,6 +1604,7 @@ async function viewAdmin() {
     });
   }
   document.querySelectorAll('[data-w]').forEach(inp => inp.onchange = () => run(async () => { await api('setUser', { userId: inp.dataset.w, dailyWage: inp.value }); toast('日当を保存しました'); }));
+  document.querySelectorAll('[data-mw]').forEach(inp => inp.onchange = () => run(async () => { await api('setUser', { userId: inp.dataset.mw, monthlyWage: inp.value }); toast(inp.value ? '月給を保存しました(日当より優先されます)' : '月給を消しました(日当で計算します)'); viewAdmin(); }));
   document.querySelectorAll('[data-ec]').forEach(inp => inp.onchange = () => run(async () => { await api('setUser', { userId: inp.dataset.ec, empCode: inp.value }); toast('社員コードを保存しました'); }));
 }
 // 案件の削除:記録の件数を見せてから消す
