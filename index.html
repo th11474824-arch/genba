@@ -1470,7 +1470,10 @@ async function viewAdmin() {
       <p class="muted">LINEから登録した人は「承認待ち」です。権限を選ぶと即反映されます。LINEを使わない人は「+ 作業員を追加」で名前だけ登録できます(予定の担当・代理の日報・給料計算・出勤簿に出ます)。</p>
       <div class="row" style="flex-wrap:wrap;align-items:flex-end;margin-bottom:6px"><div style="flex:0 1 260px"><label>所属会社で表示</label><select id="uf_co"><option value="">すべての会社</option>${comps.map(c => `<option ${c.name === UF ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__none" ${UF === '__none' ? 'selected' : ''}>(未設定)</option></select></div></div>
       <div class="scroll"><table><tr><th>氏名</th><th>所属会社</th><th>LINE</th><th>権限</th><th>日当 / 月給(円)</th><th>給料らくだ社員コード</th><th>登録日時</th></tr>
-      ${shown.map(u => `${groupRow(u)}<tr><td><input data-n="${esc(u.userId)}" value="${esc(u.name)}" style="width:130px">${u.userId === S.me.userId ? '<span class="muted">(自分)</span>' : (!S.me.can.admin && u.role === 'admin') ? '' : `<br><button class="linkbtn" data-del="${esc(u.userId)}">この人を削除</button>`}</td>
+      ${shown.map(u => u.dupLater ? `${groupRow(u)}<tr style="background:#fff7e6"><td colspan="7"><b>${esc(u.name)}</b> <span style="color:#b45309;font-weight:700">⚠ 二重登録</span>
+          <span class="muted" style="font-size:12px">(同じLINEアカウントの行が2つあります。${esc(u.createdAt)} に作られた余分な行です)</span>
+          <br><button class="btn sm" style="background:#d97706;margin-top:6px" data-deldup="${esc(u.row)}" data-uid="${esc(u.userId)}">この余分な行だけ消す(日報などの記録は残ります)</button></td></tr>`
+        : `${groupRow(u)}<tr><td><input data-n="${esc(u.userId)}" value="${esc(u.name)}" style="width:130px">${u.userId === S.me.userId ? '<span class="muted">(自分)</span>' : (!S.me.can.admin && u.role === 'admin') ? '' : `<br><button class="linkbtn" data-del="${esc(u.userId)}">この人を削除</button>`}</td>
         <td>${coSel(u.company, `data-co="${esc(u.userId)}"`)}</td>
         <td>${sameName[u.userId] ? `<span style="color:#b45309;font-weight:700;white-space:nowrap">同名の手動登録あり</span><br><button class="btn sm" style="background:#d97706" data-same="${esc(u.userId)}">紐付ける</button>` : u.line ? '<span class="muted">連携済</span>' : `<span style="color:#b45309">未連携</span><br><button class="btn out sm" data-lk="${esc(u.userId)}">LINEと紐付け</button>`}</td><td><select data-u="${esc(u.userId)}" style="width:auto" ${!S.me.can.admin && u.role === 'admin' ? 'disabled' : ''}>${Object.keys(ROLE).filter(k => S.me.can.admin || k !== 'admin' || u.role === 'admin').map(k => `<option value="${k}" ${k === u.role ? 'selected' : ''}>${ROLE[k]}</option>`).join('')}</select></td>
         <td style="white-space:nowrap"><span class="muted" style="font-size:11px">日当</span> <input type="number" data-w="${esc(u.userId)}" value="${esc(u.dailyWage || '')}" placeholder="例:18000" style="width:100px${coPrice[u.company] || Number(u.monthlyWage) ? ';color:#9aa5a0;text-decoration:line-through' : ''}">
@@ -1549,6 +1552,10 @@ async function viewAdmin() {
       modal(`<h2>所属会社を削除</h2><p>「<b>${esc(c.name)}</b>」を一覧から削除します。${c.users ? `所属している${c.users}人は「(未設定)」になります。` : ''}打刻・日報などの記録は消えません。</p>
         <div class="row" style="margin-top:14px"><button class="btn" id="cod_ok" style="background:var(--red)">削除する</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
       $('#cod_ok').onclick = () => run(async () => { await api('saveCompany', { oldName: c.name, remove: true }); if (S.userCo === c.name) S.userCo = ''; closeModal(); toast('削除しました'); viewAdmin(); });
+    });
+    document.querySelectorAll('[data-deldup]').forEach(b => b.onclick = () => {
+      if (!confirm('余分な行だけを消します。日報・前払いなどの記録と、もう1行の登録はそのまま残ります。よろしいですか?')) return;
+      run(async () => { await api('deleteUser', { userId: b.dataset.uid, row: Number(b.dataset.deldup) }); toast('余分な行を消しました'); viewAdmin(); });
     });
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => run(async () => {
       const u = users.find(x => x.userId === b.dataset.del);
