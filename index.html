@@ -270,6 +270,9 @@ var D = {
   unassigned: ['予定なし(未配置)', 'Not assigned', 'Chưa phân công', 'Belum ditugaskan', 'Walang assignment'],
   offPeople: ['休み', 'Day off', 'Nghỉ', 'Libur', 'Day off'],
   mapOpen: ['地図', 'Map', 'Bản đồ', 'Peta', 'Mapa'],
+  repDone: ['{d}のあなたの日報は提出されています', 'Your daily report for {d} has been submitted', 'Báo cáo ngày {d} của bạn đã được nộp', 'Laporan harian Anda untuk {d} sudah dikirim', 'Naipasa na ang iyong daily report para sa {d}'],
+  byProxy: ['{n}さんが代理で提出', 'submitted by {n}', '{n} đã nộp thay', 'dikirim oleh {n}', 'ipinasa ni {n}'],
+  othDone: ['{d}の日報がもう提出されている人:{n}', 'Already submitted for {d}: {n}', 'Đã nộp ngày {d}: {n}', 'Sudah dikirim untuk {d}: {n}', 'Naipasa na para sa {d}: {n}'],
   close: ['閉じる', 'Close', 'Đóng', 'Tutup', 'Isara'],
   moreN: ['+{n}件', '+{n}', '+{n}', '+{n}', '+{n}'],
   f_site: ['案件名', 'Project', 'Công trình', 'Proyek', 'Proyekto'],
@@ -919,6 +922,7 @@ async function viewReport() {
   const fUsers = [...new Map(all.map(r => [r.userId, r.name]).concat((offs0 || []).map(o => [o.userId, o.name]))).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
   const fSites = [...new Map(all.map(r => [r.siteId, r.siteName])).entries()].sort((a, b) => (a[1] < b[1] ? -1 : 1));
   $('#view').innerHTML = `<div class="card"><div class="calhead"><h2 style="margin:0">${t('repTitle')}</h2><button class="btn out sm" id="offReg">🌙 休みの登録</button></div>
+    <div id="r_done"></div>
     <label>${t('repDate')} *</label><input type="date" id="r_date" value="${ymd(new Date())}">
     <label>${t('workType')} *</label><div class="seg" id="r_type" style="margin-bottom:0">${WTYPES.map((w, k) => `<button type="button" data-wt="${w}" class="${k ? '' : 'on'}">${t('wt_' + w)}</button>`).join('')}</div>
     <label>${t('project')} *</label><select id="r_site"><option value="">${t('select')}</option>${siteOptions(att.siteId || (today.schedules[0] || {}).siteId, false, siteTop)}</select>
@@ -977,12 +981,32 @@ async function viewReport() {
       return `<div class="brow"><span>${esc(nm)}</span><div class="seg" style="margin:0"><button type="button" data-bu="${esc(c.value)}" data-bv="○" class="${v === '○' ? 'on' : ''}">${t('bentoYes')}</button><button type="button" data-bu="${esc(c.value)}" data-bv="✕" class="${v === '✕' ? 'on' : ''}">${t('bentoNo')}</button></div></div>`; }).join('');
     document.querySelectorAll('[data-bu]').forEach(b => b.onclick = () => { bmap[b.dataset.bu] = b.dataset.bv; drawBento(); });
   }
+  // 選んだ日付の日報がもう出ているか(自分・代理で選んだ人)を一番上に表示
+  let doneSeq = 0;
+  async function chkDone() {
+    const box = $('#r_done'), d = ($('#r_date') || {}).value; if (!box) return;
+    if (!d) { box.innerHTML = ''; return; }
+    const seq = ++doneSeq, m = d.slice(0, 7);
+    let reps = all;
+    if (m !== month) { try { reps = await api('reports', { month: m }) || []; } catch (e) { reps = []; } }
+    if (seq !== doneSeq || !$('#r_done')) return;
+    const dl = L === 'ja' ? `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日` : `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+    const mine = reps.filter(r => r.date === d && r.userId === S.me.userId);
+    const sel = [...document.querySelectorAll('#r_workers input:checked')].map(c => c.value);
+    const oth = [...new Map(reps.filter(r => r.date === d && sel.indexOf(r.userId) >= 0).map(r => [r.userId, r.name])).values()];
+    box.innerHTML = (mine.length ? `<div style="background:#e7f5ee;border:1.5px solid #34a36b;color:#1e6b46;border-radius:12px;padding:10px 12px;margin:8px 0 4px;font-weight:700">✅ ${esc(t('repDone', { d: dl }))}
+        ${mine.map(r => `<div style="font-weight:400;font-size:13px;margin-top:3px">📍 ${esc(r.siteName || '')} ${esc((r.start || '') + (r.end ? '〜' + r.end : ''))}${r.submittedBy ? ` <span class="muted">(${esc(t('byProxy', { n: r.submittedBy }))})</span>` : ''}</div>`).join('')}</div>` : '')
+      + (oth.length ? `<div style="background:#fff7e6;border:1.5px solid #f0b44c;color:#8a5a00;border-radius:12px;padding:10px 12px;margin:8px 0 4px;font-weight:700">⚠️ ${esc(t('othDone', { d: dl, n: oth.join('、') }))}</div>` : '');
+  }
   function grpCount() {
     document.querySelectorAll('#r_workers .wgrp').forEach(g => {
       const all = g.querySelectorAll('input'), on = g.querySelectorAll('input:checked');
       g.querySelector('.wgc').textContent = `${on.length}/${all.length}`;
     });
+    chkDone();
   }
+  $('#r_date').addEventListener('change', chkDone);
+  chkDone();
   if ($('#r_workers')) {
     document.querySelectorAll('#r_workers input').forEach(c => c.addEventListener('change', () => { drawBento(); grpCount(); }));
     document.querySelectorAll('#r_workers .wga').forEach(b => b.onclick = () => {
