@@ -437,22 +437,30 @@ const APIQ = []; let apiTimer = null;
 // ===== 高速化:前回の表示内容をこの端末に保存しておき、次に開いたときは保存分をすぐ表示 → 裏で最新を取り直して、違えば画面を更新 =====
 const WRITE_ACT = ['deleteSite', 'saveTitles', 'register', 'setLang', 'saveClient', 'saveSeal', 'saveSchedule', 'deleteSchedule', 'saveSite', 'submitReport', 'setUser', 'addUser', 'linkUser', 'saveCompany', 'deleteUser', 'updateReport', 'deleteReport', 'setOff',
   'saveDoc', 'deleteDoc', 'invoiceFromEstimate', 'saveCost', 'deleteCost', 'jouyouInvoice', 'requestAdvance', 'cancelAdvance', 'decideAdvance'];
-const SWR_SKIP = ['rakudaCsv', 'progressInfo', 'siteRecords', 'userRecords', 'getSeal', 'checkLineNotify', 'me'];
+const SWR_SKIP = ['jouyouCalc', 'rakudaCsv', 'progressInfo', 'siteRecords', 'userRecords', 'getSeal', 'checkLineNotify', 'me'];
 const SWR_FRESH = 20000; // 20秒以内に取った内容は取り直さない
 let SWR_NS = null;
+function swrUid() { try { return (liff.getDecodedIDToken() || {}).sub || ''; } catch (e) { return ''; } }
 function swrNs() {
   if (SWR_NS) return SWR_NS;
-  let uid = ''; try { uid = (liff.getDecodedIDToken() || {}).sub || ''; } catch (e) {}
+  const uid = swrUid();
+  if (!uid) return ''; // ログイン中の人がわからないときは保存分を使わない(他の人の表示が出ないように)
+  // 前回この端末を使った人と違う人なら、保存分はすべて捨てる
+  try { if (localStorage.getItem('swr1:last') !== uid) { swrClear(); localStorage.setItem('swr1:last', uid); } } catch (e) {}
   // ページを更新(index.htmlを差し替え)したら保存分は使わない。更新日時がわからないサーバーでは今の時刻になるので、そのときは無視
   const lm = Date.parse(document.lastModified) || 0, ver = Date.now() - lm > 10000 ? String(lm) : '';
   return (SWR_NS = 'swr1:' + uid + ':' + ver + ':');
 }
-function swrGet(k) { try { const v = localStorage.getItem(swrNs() + k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function swrGet(k) {
+  const ns = swrNs(); if (!ns) return null;
+  try { const v = localStorage.getItem(ns + k); if (!v) return null; const o = JSON.parse(v); return o.u === swrUid() ? o : null; } catch (e) { return null; }
+}
 function swrPut(k, data) {
-  try { const v = JSON.stringify({ t: Date.now(), d: data }); if (v.length < 600000) localStorage.setItem(swrNs() + k, v); }
+  const ns = swrNs(), u = swrUid(); if (!ns || !u) return;
+  try { const v = JSON.stringify({ t: Date.now(), u: u, d: data }); if (v.length < 600000) localStorage.setItem(ns + k, v); }
   catch (e) { swrClear(); }
 }
-function swrClear() { try { Object.keys(localStorage).filter(k => k.indexOf('swr1:') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) {} }
+function swrClear() { try { Object.keys(localStorage).filter(k => k.indexOf('swr1:') === 0 && k !== 'swr1:last').forEach(k => localStorage.removeItem(k)); } catch (e) {} }
 // 裏で取り直した最新の内容が違ったら、入力中でなければ今の画面を描き直す
 S.touched = false;
 document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#view')) S.touched = true; }, true);
@@ -546,7 +554,8 @@ async function run(fn) { try { return await fn(); } catch (e) { showErr(tErr(e.m
     const pre = { home: [['today', {}]], report: [['today', {}], ['reports', { month: m0 }]], mine: [['myAttendance', { month: m0 }]], advance: [['myAdvances', {}]] }[q0] || [];
     const applyBoot = b => { S.me = b.me; S.sites = b.sites || []; S.members = b.members || []; S.companyOrder = b.companyOrder || []; S.titles = b.titles || { base: [], used: [] }; };
     const bootP = api('bootstrap', {}, { onFresh: b => { // 保存分で起動した後に最新が届いたとき
-      const roleCh = !S.me || S.me.role !== b.me.role || JSON.stringify(S.me.can) !== JSON.stringify(b.me.can);
+      if (S.me && b.me && S.me.userId !== b.me.userId) { swrClear(); location.reload(); return; } // 別の人の保存分だった
+      const roleCh = !S.me || S.me.role !== b.me.role || S.me.name !== b.me.name || JSON.stringify(S.me.can) !== JSON.stringify(b.me.can);
       applyBoot(b);
       if (roleCh) location.reload(); else swrRerender();
     } });
@@ -581,6 +590,7 @@ function applyLang(l) {
   document.documentElement.lang = L;
   $('#appName').textContent = t('appName');
   $('#who').textContent = !S.me ? t('loading') : S.me.registered ? `${S.me.name}(${t('role_' + S.me.role)})` : t('unregistered');
+  if (S.me && S.me.lineName) $('#who').title = 'LINE: ' + S.me.lineName; // 名前を長押し/マウスを乗せると、ログイン中のLINEの名前が出る
   $('#langSel').innerHTML = LANGS.map(k => `<option value="${k}" ${k === L ? 'selected' : ''}>${LANG_NAMES[k]}</option>`).join('');
 }
 document.addEventListener('change', e => {
@@ -713,7 +723,8 @@ async function viewHome() {
     <div class="card"><h2>${t('todaySched')}</h2>${td.schedules.length ? td.schedules.map(evLine).join('') : `<p class="muted">${t('noTodaySched')}</p>`}</div>
     <div class="card"><h2>${t('monthWork')}</h2>
       <div class="stats"><div class="stat">${t('daysWorked')}<b>${t('daysN', { n: nz(ms.days, 0) })}</b></div><div class="stat">${t('ot')}<b>${nz(ms.otHours, 0)}h</b></div><div class="stat">${t('nightShort')}<b>${nz(ms.nightHours, 0)}h</b></div></div>
-      <button class="btn out sm" id="goMine" style="margin-top:10px">${t('seeMine')}</button></div>`;
+      <button class="btn out sm" id="goMine" style="margin-top:10px">${t('seeMine')}</button></div>
+    ${S.me.lineName ? `<p class="muted" style="font-size:11px;text-align:center;margin:10px 0 0">LINE: ${esc(S.me.lineName)} でログイン中</p>` : ''}`;
   const tick = () => { const n = new Date(); const c = $('#clk'); if (c) c.textContent = n.toTimeString().slice(0, 5); };
   tick(); S.timer = setInterval(tick, 10000);
   $('#goRep').onclick = () => show('report');
@@ -1485,9 +1496,9 @@ async function viewAdmin() {
     ${siteGroups().map(g => `<tr class="cogrp"><td colspan="7"><span class="sw" style="background:${esc(g.color)};vertical-align:-2px"></span> ${esc(g.client || '元請なし')}<span class="muted">(${g.sites.length}件)</span></td></tr>` + g.sites.map(s => `<tr><td><span class="sw" style="background:${esc(s.color)}"></span></td><td>${esc(s.name)}</td><td>${esc(s.client)}</td><td>${esc(s.contractType || '請負')}${s.contractType === '常用' && s.unitPrice ? '<br><span class="muted">' + num(s.unitPrice) + '円/人工</span>' : ''}</td><td>${esc(s.address)}</td><td>${esc(s.status)}</td><td style="white-space:nowrap"><button class="btn out sm" data-s="${esc(s.siteId)}">編集</button> <button class="btn out sm" data-sdel="${esc(s.siteId)}" style="color:#c0392b;border-color:#c0392b">削除</button></td></tr>`).join('')).join('') || '<tr><td colspan="7" class="muted">該当する案件はありません</td></tr>'}
     </table></div></div>
     <div class="card"><div class="calhead"><h2 style="margin:0">元請と色</h2><button class="btn sm" id="cadd">+ 元請を追加</button></div>
-      <p class="muted">案件の色は元請ごとに統一されます。色を変えると、その元請の全案件(カレンダー・出勤簿・原価表)の色が変わります。新しい元請は自動で色が付きます。</p>
-      <div class="scroll"><table><tr><th>色</th><th>元請</th><th class="n">案件数</th></tr>
-      ${S.clients.map(c => `<tr><td><input type="color" data-cc="${esc(c.name)}" value="${esc(c.color || '#3b82f6')}" style="width:56px;height:36px;padding:2px"></td><td>${esc(c.name)}</td><td class="n">${c.sites}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">まだありません(案件で元請を入れると自動で追加されます)</td></tr>'}
+      <p class="muted">常用単価:常用の案件の請求書・売上に使います(案件ごとに常用単価を入れた場合は案件の単価が優先)。案件の色は元請ごとに統一されます。色を変えると、その元請の全案件(カレンダー・出勤簿・原価表)の色が変わります。新しい元請は自動で色が付きます。</p>
+      <div class="scroll"><table><tr><th>色</th><th>元請</th><th>常用単価(円/人工・税抜)</th><th class="n">案件数</th></tr>
+      ${S.clients.map(c => `<tr><td><input type="color" data-cc="${esc(c.name)}" value="${esc(c.color || '#3b82f6')}" style="width:56px;height:36px;padding:2px"></td><td>${esc(c.name)}</td><td><input type="number" data-cu="${esc(c.name)}" value="${esc(c.unitPrice || '')}" placeholder="例:25000" style="width:120px"></td><td class="n">${c.sites}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">まだありません(案件で元請を入れると自動で追加されます)</td></tr>'}
       </table></div></div>
     ${users ? `<div class="card"><div class="calhead"><h2 style="margin:0">ユーザーと権限(管理者・事務)</h2><button class="btn sm" id="uadd">+ 作業員を追加</button></div>
       ${matchIds.map(pid => { const p = users.find(u => u.userId === pid); return `<div class="samebox"><div><b>${esc(p.name)}</b> さんが${p.role === 'pending' ? 'LINEから申請しています' : 'LINEで登録済みです'}。同じ名前の手動登録(${sameName[pid].map(m => esc(m.name)).join('、')})があります。<br><span class="muted">本人なら、紐付けると1人にまとまり、手動登録の権限(${esc(ROLE[sameName[pid][0].role])})で承認されます。記録も引き継がれます。</span></div><button class="btn sm" data-same="${esc(pid)}">紐付ける</button></div>`; }).join('')}
@@ -1519,6 +1530,7 @@ async function viewAdmin() {
   document.querySelectorAll('[data-sf]').forEach(b => b.onclick = () => { SF.client = b.dataset.sf === '__all' ? null : (SF.client === b.dataset.sf ? null : b.dataset.sf); viewAdmin(); });
   $('#sf_done').onchange = e => { SF.done = e.target.checked; viewAdmin(); };
   $('#sadd').onclick = () => siteForm({});
+  document.querySelectorAll('[data-cu]').forEach(inp => inp.onchange = () => run(async () => { await api('saveClient', { name: inp.dataset.cu, unitPrice: inp.value }); toast('常用単価を保存しました(案件に常用単価がないときに使います)'); }));
   document.querySelectorAll('[data-cc]').forEach(inp => inp.onchange = () => run(async () => { await api('saveClient', { name: inp.dataset.cc, color: inp.value }); toast('色を変更しました'); viewAdmin(); }));
   $('#cadd').onclick = () => {
     modal(`<h2>元請を追加</h2><label>元請名 *</label><input id="c_name" placeholder="例:△△建設株式会社">
@@ -1669,7 +1681,7 @@ function siteForm(s) {
     <label>状態</label><select id="s_status">${['見積中', '進行中', '完了'].map(v => `<option ${v === (s.status || '進行中') ? 'selected' : ''}>${v}</option>`).join('')}</select>
     <label>契約区分</label><select id="s_type">${['請負', '常用'].map(v => `<option ${v === (s.contractType || '請負') ? 'selected' : ''}>${v}</option>`).join('')}</select>
     <div id="s_ukeoi"><label>請負契約金額(円・税抜)</label><input type="number" id="s_amount" value="${esc(s.contractAmount || '')}" placeholder="空欄なら「受注」見積の合計を売上にします"></div>
-    <div id="s_jouyou"><label>常用単価(円/1人工・税抜)</label><input type="number" id="s_unit" value="${esc(s.unitPrice || '')}" placeholder="例:25000"></div>
+    <div id="s_jouyou"><label>常用単価(円/1人工・税抜)</label><input type="number" id="s_unit" value="${esc(s.unitPrice || '')}" placeholder="空欄なら元請の常用単価を使います"></div>
     <label>実行予算(円)</label><input type="number" id="s_budget" value="${esc(s.budget || '')}">
     <label>備考</label><textarea id="s_memo">${esc(s.memo || '')}</textarea>
     <div class="row" style="margin-top:14px"><button class="btn" id="s_save">保存</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>
@@ -1858,7 +1870,12 @@ function docForm(type, d) {
       <div><label>状態</label><select id="d_st">${ST.map(s => `<option ${s === (d.status || ST[0]) ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
     <p class="muted">宛名は案件の「元請」(未入力なら案件名)になります。</p>
     ${isE ? '' : `<label style="display:flex;gap:8px;align-items:center;color:var(--txt);margin-top:4px"><input type="checkbox" id="d_multi" style="width:auto" ${d.siteIds && d.siteIds.length > 1 ? 'checked' : ''}><b>同じ元請の複数の案件をまとめて1枚で請求する</b></label>
-      <div id="d_msites" style="display:none;background:var(--g2);border-radius:10px;padding:8px 12px;margin-top:6px"></div>`}
+      <div id="d_msites" style="display:none;background:var(--g2);border-radius:10px;padding:8px 12px;margin-top:6px"></div>
+      <div id="d_jy" style="display:none;background:#fff7e6;border:1px solid #f0c674;border-radius:10px;padding:8px 12px;margin-top:6px">
+        <b>常用の案件です</b> <span class="muted" style="font-size:12px">品名=案件名・数量=その月の延べ人工・単価=常用単価 で明細に入れます</span>
+        <div class="row" style="align-items:flex-end;margin-top:4px"><div><label>集計する月</label><input type="month" id="d_jym"></div>
+          <div><button type="button" class="btn sm" id="d_jygo">集計から明細に入れる</button></div></div>
+        <div id="d_jyinfo" class="muted" style="font-size:12px"></div></div>`}
     <label>件名 *</label><input id="d_title" value="${esc(d.title || '')}" placeholder="${isE ? '例:●●ビル 2F内装解体工事' : '例:●●ビル 2F内装解体工事 / 複数案件なら「11月分 工事代金」など'}">
     <div class="row"><div><label>${isE ? '発行日' : '請求日'}</label><input type="date" id="d_date" value="${esc(d.issueDate || ymd(new Date()))}"></div>
       <div><label>${isE ? '有効期限' : '支払期限'}</label><input type="date" id="d_lim" value="${esc(isE ? (d.validUntil || plus(Number(S.settings['見積の有効期間(日)']) || 30)) : (d.dueDate || eom()))}"></div>
@@ -1951,6 +1968,44 @@ function docForm(type, d) {
   }
   let billType = d.billType === '出来高' ? '出来高' : '';
   drawMS(); tb.innerHTML = items.map(rowHtml).join(''); drawX();
+  // ===== 常用の案件:集計(延べ人工)と常用単価から明細を作る =====
+  const jySites = () => (multi() ? MS : [$('#d_site').value]).map(id => S.sites.find(x => x.siteId === id)).filter(x => x && x.contractType === '常用');
+  const jyDraw = () => {
+    const box = $('#d_jy'); if (!box) return;
+    const js = jySites(); box.style.display = js.length ? '' : 'none';
+    if (js.length && !$('#d_jym').value) { // 請求日の月(請求日が15日までなら前の月:月末締めで翌月はじめに作る場合)
+      const dd = new Date(($('#d_date').value || ymd(new Date())) + 'T00:00:00'); if (dd.getDate() <= 15) dd.setMonth(dd.getMonth() - 1, 1);
+      $('#d_jym').value = ym(dd);
+    }
+  };
+  const jyFill = async auto => {
+    const js = jySites(), m = $('#d_jym').value; if (!js.length || !m) return;
+    const rs = await Promise.all(js.map(x => api('jouyouCalc', { siteId: x.siteId, month: m })));
+    const cur = read().filter(it => it.name || Number(it.price)); // 空の行は外す
+    const msg = [];
+    rs.forEach(r => {
+      const row = { name: r.name, qty: r.manDays, unit: '人工', price: r.unit || '' };
+      if (multi()) row.siteId = r.siteId;
+      const k = cur.findIndex(it => it.name === r.name && it.unit === '人工' && (!multi() || it.siteId === r.siteId));
+      if (k >= 0) cur[k] = Object.assign(cur[k], row); else cur.push(row);
+      msg.push(`${r.name}:${r.manDays}人工 × ${r.unit ? num(r.unit) + '円' + (r.unitSrc === 'client' ? '(元請の単価)' : '(案件の単価)') : '単価未設定'}`);
+    });
+    tb.innerHTML = (cur.length ? cur : [{ name: '', qty: 1, unit: '式', price: '' }]).map(rowHtml).join(''); recalc();
+    const [yy, mm] = m.split('-');
+    if (!$('#d_title').value && js.length === 1) $('#d_title').value = `${js[0].name} 常用作業 ${yy}年${Number(mm)}月分`;
+    $('#d_jyinfo').innerHTML = esc(msg.join(' / ')) + (rs.some(r => !r.unit) ? '<br><b style="color:#b91c1c">常用単価が未設定です。管理タブの「元請と色」で元請の常用単価を入れてください。</b>' : '') + (rs.some(r => !r.manDays) ? '<br>この月の日報がない案件があります。' : '');
+    if (!auto) toast('集計から明細に入れました');
+  };
+  if ($('#d_jy')) {
+    $('#d_jygo').onclick = () => run(() => jyFill(false));
+    $('#d_jym').onchange = () => run(() => jyFill(false));
+    const blank = () => read().every(it => !it.name && !Number(it.price));
+    const onSite = () => { jyDraw(); if (!d.id && jySites().length && blank()) run(() => jyFill(true)); }; // 新しい請求書で明細が空なら自動で入れる
+    $('#d_site').addEventListener('change', onSite);
+    if ($('#d_multi')) $('#d_multi').addEventListener('change', jyDraw);
+    if ($('#d_msites')) $('#d_msites').addEventListener('change', jyDraw);
+    onSite();
+  }
   tb.oninput = recalc; tb.onchange = e => { if (e.target.classList.contains('i_s')) { e.target.dataset.auto = ''; recalc(); } if (e.target.classList.contains('i_nt')) recalc(); }; $('#d_tax').oninput = recalc;
   tb.onclick = e => { if (e.target.classList.contains('i_x')) { e.target.closest('tr').remove(); recalc(); } };
   $('#d_add').onclick = () => { tb.insertAdjacentHTML('beforeend', rowHtml({ qty: 1, unit: '', price: '' })); recalc(); };
