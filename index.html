@@ -1154,8 +1154,9 @@ async function viewAgg() {
     // 集計・見積請求の状況・給料計算・前払いの承認待ちを1回の通信でまとめて取得
     const M = S.me.can.money;
     const rsD = S.rsDate || ymd(new Date());
-    const [a, cs, pr, pend0, rs0] = await Promise.all([run(() => api('aggregate', { month })),
-      M ? run(() => api('costSummary', { includeDone: true })) : null, M ? run(() => api('payroll', { month })) : null, M ? run(() => api('advances', { status: '申請中' })) : null, run(() => api('reportStatus', { date: rsD }))]);
+    const F = S.aggF || null; // 検索(期間・元請・案件)。給料計算は月単位なので、検索中は出さない
+    const [a, cs, pr, pend0, rs0] = await Promise.all([run(() => api('aggregate', F || { month })),
+      M ? run(() => api('costSummary', { includeDone: true })) : null, M && !F ? run(() => api('payroll', { month })) : null, M ? run(() => api('advances', { status: '申請中' })) : null, run(() => api('reportStatus', { date: rsD }))]);
     if (!a || S.tab !== 'agg' || S.aggSub === 'roster') return; // 途中で出勤簿に切り替えたときは上書きしない
     const pend = M ? pend0 || [] : [];
     const st = {}; (cs ? cs.rows : []).forEach(r => { st[r.siteId] = r; });
@@ -1170,7 +1171,19 @@ async function viewAgg() {
     const prT = pr ? { base: pt('base'), otPay: pt('otPay'), nightPay: pt('nightPay'), gross: pt('gross'), advance: pt('advance'), bentoCount: pt('bentoCount'), net: pt('net') } : null;
     const coLabel = CO ? (CO === '__none' ? '所属会社 未設定' : CO) : '';
     const coPay = {}; (pr ? pr.rows : []).forEach(r => { const k = r.company || '(未設定)'; const x = coPay[k] || (coPay[k] = { gross: 0, net: 0 }); x.gross += r.gross; x.net += r.net; });
-    $('#view').innerHTML = aggSeg() + `<div class="card"><div class="calhead"><h2 style="margin:0">${month} の集計</h2><input type="month" id="am" value="${month}" style="width:auto"></div>
+    const cls = [...new Set(S.sites.map(x => x.client || '(未設定)'))].sort((x, y) => x.localeCompare(y, 'ja'));
+    const fSites = S.sites.filter(x => !F || !F.client || (x.client || '(未設定)') === F.client).sort((x, y) => x.name.localeCompare(y.name, 'ja'));
+    const fTitle = F ? [F.from || F.to ? `${F.from || '最初'}〜${F.to || '今日'}` : '全期間', F.client, F.siteId ? (S.sites.find(x => x.siteId === F.siteId) || {}).name : ''].filter(Boolean).join(' / ') : '';
+    $('#view').innerHTML = aggSeg() + `<div class="card"><div class="calhead"><h2 style="margin:0">${F ? '🔍 ' + esc(fTitle) : month} の集計</h2><input type="month" id="am" value="${F ? '' : month}" style="width:auto" title="月で集計"></div>
+      <details id="afd" ${F ? 'open' : ''} style="background:var(--g2);border-radius:10px;padding:8px 12px;margin:8px 0">
+        <summary style="font-weight:700;cursor:pointer">🔍 期間・元請・案件で検索${F ? '(検索中)' : ''}</summary>
+        <div class="row" style="margin-top:6px"><div><label>開始日</label><input type="date" id="af_from" value="${esc(F ? F.from : month + '-01')}"></div>
+          <div><label>終了日</label><input type="date" id="af_to" value="${esc(F ? F.to : ymd(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)))}"></div></div>
+        <div class="row"><div><label>元請</label><select id="af_cl"><option value="">すべての元請</option>${cls.map(c => `<option ${F && F.client === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+          <div><label>案件</label><select id="af_site"><option value="">すべての案件</option>${fSites.map(x => `<option value="${esc(x.siteId)}" ${F && F.siteId === x.siteId ? 'selected' : ''}>${esc(x.name)}${x.status === '完了' ? '(完了)' : ''}</option>`).join('')}</select></div></div>
+        <div class="row" style="margin-top:6px"><button class="btn" id="af_go" type="button">検索</button>${F ? '<button class="btn out" id="af_clr" type="button">検索をやめる(月の集計に戻る)</button>' : ''}</div>
+        ${F ? '<p class="muted" style="font-size:12px;margin:6px 0 0">検索中は、給料計算(月単位)は表示しません。下の表とCSVは検索した条件の数字です。</p>' : ''}
+      </details>
       <div class="stats">
         <div class="stat">今日の日報 提出<b>${nz(a.totals.reportedToday, 0)}人</b></div>
         <div class="stat">延べ人工<b>${a.totals.manDays}人工</b></div>
@@ -1202,7 +1215,14 @@ async function viewAgg() {
         a.sites.map(s => { const x = st[s.siteId] || {}; return [s.name, s.client, x.estStatus ? { html: pill(x.estStatus), text: x.estStatus } : '—', x.billStatus ? { html: pill(x.billStatus), text: x.billStatus } : '—', nz(x.unbilled, ''), s.manDays, s.hours, s.workers, s.expense, s.budget || '']; }))}
       ${table('元請別', 'clients', ['元請', '延べ人工', '労働時間(h)', '現場数', '経費(円)'], a.clients.map(c => [c.client, c.manDays, c.hours, c.sites, c.expense]))}
       ${table('日別の出勤人数', 'daily', ['日付', '人数'], a.daily.map(d => [d.date, d.people]))}`;
-    $('#am').onchange = e => { S.aggMonth = e.target.value; viewAgg(); };
+    $('#am').onchange = e => { if (!e.target.value) return; S.aggMonth = e.target.value; S.aggF = null; viewAgg(); };
+    $('#af_cl').onchange = () => { const c = $('#af_cl').value; $('#af_site').innerHTML = '<option value="">すべての案件</option>' + S.sites.filter(x => !c || (x.client || '(未設定)') === c).sort((x, y) => x.name.localeCompare(y.name, 'ja')).map(x => `<option value="${esc(x.siteId)}">${esc(x.name)}${x.status === '完了' ? '(完了)' : ''}</option>`).join(''); };
+    $('#af_go').onclick = () => {
+      const f = { from: $('#af_from').value, to: $('#af_to').value, client: $('#af_cl').value, siteId: $('#af_site').value };
+      if (f.from && f.to && f.from > f.to) { showErr('開始日が終了日より後になっています'); return; }
+      S.aggF = f; viewAgg();
+    };
+    if ($('#af_clr')) $('#af_clr').onclick = () => { S.aggF = null; viewAgg(); };
     bindRs();
     $('#aco').onchange = e => { S.aggCo = e.target.value; viewAgg(); };
     bindAggSeg();
@@ -1235,7 +1255,11 @@ async function viewAgg() {
   };
   await load();
   if (S.tab !== 'agg' || S.aggSub === 'roster') return; // 読み込み中に出勤簿へ切り替えた
-  clearInterval(S.timer); S.timer = setInterval(load, 30000);
+  clearInterval(S.timer); S.timer = setInterval(() => { // 検索欄を操作中・ポップアップ表示中は自動更新しない
+    const ae = document.activeElement, fd = $('#afd');
+    if ($('#modal') || (ae && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) || (fd && fd.open && !S.aggF)) return;
+    load();
+  }, 30000);
 }
 // 日報の提出状況(日付を選べる)
 function rsHtml(rs, d) {
