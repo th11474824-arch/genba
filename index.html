@@ -1750,7 +1750,7 @@ const matchFilter = (r, f) => !f || (f === '見積中' ? r.estStatus === f : r.b
 
 // 案件別 原価管理表
 async function moneySummary() {
-  // 表示期間:全期間/年/月
+  // 表示期間:全期間/決算期/年/月/期間指定(開始日〜終了日)
   const now = new Date(), PR = S.costPer || (S.costPer = { mode: 'all', year: String(now.getFullYear()), month: ym(now) });
   // 決算期(「設定」シートの決算月。初期値6月 → 7月始まり)
   const EM = Math.min(12, Math.max(1, Number((S.settings || {})['決算月(1〜12)']) || 6)), SM = EM % 12 + 1;
@@ -1764,30 +1764,58 @@ async function moneySummary() {
   const fyName = y => { const [f, t] = fyRange(y), ey = Number(t.slice(0, 4)), ymj = v => v.replace('-', '年').replace(/年0?/, '年') + '月';
     return `${FY1 && ey >= FY1 ? `第${ey - FY1 + 1}期 ` : ''}${era(ey)}${EM}月期(${ymj(f)}〜${ymj(t)})`; };
   const [fyFrom, fyTo] = fyRange(PR.fy);
-  PR.fyRange = PR.mode === 'fy' ? [fyFrom, fyTo] : null;
-  const period = PR.mode === 'year' ? PR.year : PR.mode === 'month' ? PR.month : PR.mode === 'fy' ? fyFrom + '~' + fyTo : '';
+  if (!PR.from) { PR.from = fyRange(curFY)[0] + '-01'; PR.to = ymd(now); } // 期間指定の初期値:今期のはじめ〜今日
+  PR.fyRange = PR.mode === 'fy' ? [fyFrom, fyTo] : PR.mode === 'range' ? [PR.from, PR.to] : null;
+  // 元請・案件での絞り込み(どの期間とも組み合わせ可)
+  const CF = S.costF || (S.costF = { client: '', siteId: '' }), clOf = x => x.client || '(未設定)', byJa = (x, y) => x.localeCompare(y, 'ja');
+  const fSite = CF.siteId ? S.sites.find(x => x.siteId === CF.siteId) : null;
+  if (CF.siteId && !fSite) CF.siteId = ''; // 削除された案件
+  const incDone = !!S.incDone || !!(fSite && fSite.status === '完了'); // 完了案件を選んだときは必ず表示
+  const period = PR.mode === 'year' ? PR.year : PR.mode === 'month' ? PR.month : PR.fyRange ? PR.fyRange.join('~') : '';
   const pLabel = PR.mode === 'year' ? PR.year + '年' : PR.mode === 'month' ? PR.month.replace('-', '年') + '月'
-    : PR.mode === 'fy' ? (PR.fy === curFY ? '今期 ' : PR.fy === curFY - 1 ? '前期 ' : '') + fyName(PR.fy) : '全期間';
-  const d = await run(() => api('costSummary', PR.mode === 'fy' ? { includeDone: true, from: fyFrom, to: fyTo } : { includeDone: !!S.incDone, period })); if (!d) return;
-  const t = d.totals, C = d.categories, f = S.billFilter || '';
-  const rows = d.rows.filter(r => matchFilter(r, f));
+    : PR.mode === 'fy' ? (PR.fy === curFY ? '今期 ' : PR.fy === curFY - 1 ? '前期 ' : '') + fyName(PR.fy)
+    : PR.mode === 'range' ? [PR.from, PR.to].map(v => { const [y, m, dd] = v.split('-').map(Number); return `${y}年${m}月${dd}日`; }).join('〜') : '全期間';
+  const d = await run(() => api('costSummary', PR.fyRange ? { includeDone: true, from: PR.fyRange[0], to: PR.fyRange[1] } : { includeDone: incDone, period })); if (!d) return;
+  // Code.gs が古いと日にちの範囲を読めず全期間の数字が返るので、違う期間の数字は表示しない
+  if (PR.mode === 'range' && d.period !== period) {
+    swrClear(); PR.mode = 'all'; showErr('日にちでの期間指定には、新しい Code.gs が必要です(貼り替え → デプロイを管理 → 新バージョン)'); return moneySummary();
+  }
+  const C = d.categories, f = S.billFilter || '', filtered = !!(CF.client || CF.siteId);
+  const base = d.rows.filter(r => (!CF.client || clOf(r) === CF.client) && (!CF.siteId || r.siteId === CF.siteId));
+  const rows = base.filter(r => matchFilter(r, f));
+  // 元請・案件で絞り込んだときは、上の合計と状況の件数もその分だけで計算し直す
+  let t = d.totals, counts = d.counts;
+  if (filtered) {
+    const sum = k => base.reduce((n, r) => n + (Number(r[k]) || 0), 0);
+    t = {}; ['sales', 'cost', 'gross', 'paid', 'billed', 'unbilled', 'unpaid'].forEach(k => { t[k] = sum(k); });
+    t.grossRate = t.sales ? Math.round(t.gross / t.sales * 1000) / 10 : null;
+    counts = {}; FILTERS.forEach(k => { counts[k] = base.filter(r => matchFilter(r, k)).length; });
+  }
+  const fLabel = [CF.client, CF.siteId ? fSite.name : ''].filter(Boolean).join(' / ');
+  const cls = [...new Set(S.sites.concat(d.rows).map(clOf))].sort(byJa);
+  const fSites = S.sites.filter(x => !CF.client || clOf(x) === CF.client).sort((x, y) => byJa(x.name, y.name));
   const years = []; for (let y = now.getFullYear() + 1; y >= 2024; y--) years.push(String(y));
-  $('#mview').innerHTML = `<div class="card"><div class="calhead"><h2 style="margin:0">案件別 原価管理表(${esc(pLabel)})</h2>
+  $('#mview').innerHTML = `<div class="card"><div class="calhead"><h2 style="margin:0">案件別 原価管理表(${esc(pLabel)}${fLabel ? ' / ' + esc(fLabel) : ''})</h2>
       ${period ? '' : `<label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--txt)"><input type="checkbox" id="incd" style="width:auto" ${S.incDone ? 'checked' : ''}>完了案件も表示</label>`}</div>
     <div class="row" style="flex-wrap:wrap;align-items:flex-end;gap:8px;margin:4px 0 10px">
-      <div class="seg" style="margin:0;flex:0 0 auto">${[['all', '全期間'], ['fy', '決算期'], ['year', '年'], ['month', '月']].map(([k, l]) => `<button data-pm="${k}" class="${PR.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="seg" style="margin:0;flex:0 1 auto">${[['all', '全期間'], ['fy', '決算期'], ['year', '年'], ['month', '月'], ['range', '期間指定']].map(([k, l]) => `<button data-pm="${k}" class="${PR.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${PR.mode === 'year' ? `<select id="py" style="width:auto;flex:0 0 auto">${years.map(y => `<option ${y === PR.year ? 'selected' : ''}>${y}</option>`).join('')}</select>` : ''}
       ${PR.mode === 'month' ? `<input type="month" id="pmo" value="${esc(PR.month)}" style="width:auto;flex:0 0 auto">` : ''}
       ${PR.mode === 'fy' ? `<button class="btn ${PR.fy === curFY ? '' : 'out'} sm" id="fycur" style="flex:0 0 auto">今期</button><button class="btn ${PR.fy === curFY - 1 ? '' : 'out'} sm" id="fyprev" style="flex:0 0 auto">前期</button>` : ''}
-      ${period ? `<button class="btn out sm" id="pprev" style="flex:0 0 auto">◀ 前の${PR.mode === 'year' ? '年' : PR.mode === 'fy' ? '期' : '月'}</button><button class="btn out sm" id="pnext" style="flex:0 0 auto">次の${PR.mode === 'year' ? '年' : PR.mode === 'fy' ? '期' : '月'} ▶</button>` : ''}</div>
+      ${PR.mode === 'range' ? `<input type="date" id="prf" value="${esc(PR.from)}" aria-label="開始日" style="width:auto;flex:0 0 auto"><span style="flex:0 0 auto;align-self:center">〜</span><input type="date" id="prt" value="${esc(PR.to)}" aria-label="終了日" style="width:auto;flex:0 0 auto"><button class="btn sm" id="prgo" style="flex:0 0 auto">この期間で表示</button>` : ''}
+      ${period && PR.mode !== 'range' ? `<button class="btn out sm" id="pprev" style="flex:0 0 auto">◀ 前の${PR.mode === 'year' ? '年' : PR.mode === 'fy' ? '期' : '月'}</button><button class="btn out sm" id="pnext" style="flex:0 0 auto">次の${PR.mode === 'year' ? '年' : PR.mode === 'fy' ? '期' : '月'} ▶</button>` : ''}</div>
+    <div class="row" style="flex-wrap:wrap;align-items:flex-end;margin:0 0 10px">
+      <div style="flex:1 1 180px;min-width:0"><label style="margin-top:0">元請で絞り込み</label><select id="cf_cl"><option value="">すべての元請</option>${cls.map(c => `<option value="${esc(c)}" ${CF.client === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <div style="flex:1 1 180px;min-width:0"><label style="margin-top:0">案件で絞り込み</label><select id="cf_site"><option value="">すべての案件</option>${fSites.map(x => `<option value="${esc(x.siteId)}" ${CF.siteId === x.siteId ? 'selected' : ''}>${esc(x.name)}${x.status === '完了' ? '(完了)' : ''}</option>`).join('')}</select></div>
+      ${filtered ? '<button class="btn out sm" id="cf_clr" type="button" style="flex:0 0 auto">絞り込みを解除</button>' : ''}</div>
     ${period ? `<p class="muted" style="margin:0 0 8px">${esc(pLabel)}に動きがあった案件を表示(完了案件も含む)。人工・労務費・経費・原価入力は日付、請求済は発行日、入金済は入金日で集計。売上は 常用=期間内の人工×常用単価/請負=期間内の請求額(税抜)。見積・請求の状況、未請求額・未入金額は今の状態です。</p>` : ''}
     <div class="stats"><div class="stat">売上(税抜)<b>${yen(t.sales)}</b></div><div class="stat">原価合計<b>${yen(t.cost)}</b></div>
       <div class="stat">粗利<b class="${t.gross < 0 ? 'neg' : ''}">${yen(t.gross)}</b></div><div class="stat">粗利率<b>${pct(t.grossRate)}</b></div>
       <div class="stat">入金済(税込)<b>${yen(t.paid)}</b></div>${period ? `<div class="stat">請求済(税抜)<b>${yen(t.billed)}</b></div>` : ''}
       <div class="stat">未請求額(税抜)<b class="${t.unbilled ? 'neg' : ''}">${yen(t.unbilled)}</b></div><div class="stat">未入金額(税込)<b>${yen(t.unpaid)}</b></div></div>
     <h3>状況で絞り込み</h3>
-    <div class="seg"><button data-f="" class="${f ? '' : 'on'}">すべて<span class="c">${d.rows.length}</span></button>
-      ${FILTERS.map(k => `<button data-f="${k}" class="${f === k ? 'on' : ''}">${k}<span class="c">${d.counts[k]}</span></button>`).join('')}</div>
+    <div class="seg"><button data-f="" class="${f ? '' : 'on'}">すべて<span class="c">${base.length}</span></button>
+      ${FILTERS.map(k => `<button data-f="${k}" class="${f === k ? 'on' : ''}">${k}<span class="c">${counts[k]}</span></button>`).join('')}</div>
     <p class="muted">売上:請負=請負契約金額(未入力なら「受注」見積の合計→請求の合計)/常用=人工×常用単価。原価=労務費(日報がある日×日当)+日報の経費+原価入力。行をタップすると内訳が出ます。最終更新 ${esc(d.updatedAt)}</p></div>
     <div class="card"><div class="calhead"><h2 style="margin:0">案件一覧(単位:円)</h2><button class="btn out sm" id="ccsv">CSV</button></div><div class="scroll"><table>
     <tr><th>案件</th><th>元請</th><th>区分</th><th>見積</th><th>請求</th><th class="n">未請求額</th><th class="n">未入金額</th><th class="n">人工</th><th class="n">売上</th><th class="n">労務費</th><th class="n">経費</th>${C.map(c => `<th class="n">${c}</th>`).join('')}
@@ -1799,12 +1827,22 @@ async function moneySummary() {
       <td class="n">${num(r.sales)}<br><span class="muted" style="font-size:11px">${esc(r.basis)}</span></td><td class="n">${num(r.labor)}</td><td class="n">${num(r.expense)}</td>${C.map(c => `<td class="n">${num(r.cats[c])}</td>`).join('')}
       <td class="n"><b>${num(r.cost)}</b></td><td class="n ${r.gross < 0 ? 'neg' : 'pos'}">${num(r.gross)}</td><td class="n">${pct(r.grossRate)}</td>
       <td class="n">${r.budget ? num(r.budget) : '—'}</td><td class="n ${r.budgetRate > 100 ? 'neg' : ''}">${pct(r.budgetRate)}</td><td class="n">${num(r.billed)}</td><td class="n">${num(r.paid)}</td></tr>`).join('')
-      || `<tr><td colspan="${18 + C.length}" class="muted">${f ? '該当する案件はありません' : '案件がありません'}</td></tr>`}
+      || `<tr><td colspan="${18 + C.length}" class="muted">${f || filtered ? '該当する案件はありません' : '案件がありません'}</td></tr>`}
     </table></div><p class="muted">売上・原価・粗利・請求済は税抜、入金済は税込。予算消化が100%を超えると赤字表示。</p></div>`;
   if ($('#incd')) $('#incd').onchange = e => { S.incDone = e.target.checked; moneySummary(); };
   document.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => { PR.mode = b.dataset.pm; moneySummary(); });
   if ($('#py')) $('#py').onchange = e => { PR.year = e.target.value; moneySummary(); };
   if ($('#pmo')) $('#pmo').onchange = e => { if (e.target.value) { PR.month = e.target.value; moneySummary(); } };
+  const redraw = () => { S.touched = false; moneySummary(); }; // 選び終わったので、裏で届く最新の数字への描き直しを止めない
+  if ($('#prgo')) $('#prgo').onclick = () => {
+    const a = $('#prf').value, b = $('#prt').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b)) { showErr('開始日と終了日を入れてください'); return; }
+    if (a > b) { showErr('開始日が終了日より後になっています'); return; }
+    PR.from = a; PR.to = b; redraw();
+  };
+  $('#cf_cl').onchange = e => { CF.client = e.target.value; if (fSite && CF.client && clOf(fSite) !== CF.client) CF.siteId = ''; redraw(); };
+  $('#cf_site').onchange = e => { CF.siteId = e.target.value; redraw(); };
+  if ($('#cf_clr')) $('#cf_clr').onclick = () => { CF.client = CF.siteId = ''; redraw(); };
   const shift = n => {
     if (PR.mode === 'fy') PR.fy += n;
     else if (PR.mode === 'year') PR.year = String(Number(PR.year) + n);
@@ -1816,16 +1854,16 @@ async function moneySummary() {
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.billFilter = b.dataset.f; moneySummary(); });
   document.querySelectorAll('tr[data-i]').forEach(tr => tr.onclick = () => costDetail(rows[Number(tr.dataset.i)], C));
   $('#ccsv').onclick = () => {
-    TBL.cost = { title: '原価管理表_' + pLabel, head: ['案件', '元請', '区分', '見積', '請求', '未請求額', '未入金額', '人工', '売上', '売上の根拠', '労務費', '経費', ...C, '原価計', '粗利', '粗利率(%)', '実行予算', '予算消化(%)', '請求済', '入金済'],
+    TBL.cost = { title: '原価管理表_' + [pLabel, CF.client, CF.siteId ? fSite.name : ''].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g, '-'), head: ['案件', '元請', '区分', '見積', '請求', '未請求額', '未入金額', '人工', '売上', '売上の根拠', '労務費', '経費', ...C, '原価計', '粗利', '粗利率(%)', '実行予算', '予算消化(%)', '請求済', '入金済'],
       rows: rows.map(r => [r.name, r.client, r.contractType, r.estStatus, r.billStatus, r.unbilled, r.unpaid, r.manDays, r.sales, r.basis, r.labor, r.expense, ...C.map(c => r.cats[c]), r.cost, r.gross, nz(r.grossRate, ''), r.budget || '', nz(r.budgetRate, ''), r.billed, r.paid]) };
     csv('cost');
   };
 }
 
 async function costDetail(r, C) {
-  const CP = S.costPer || {}, rg = CP.mode === 'fy' && CP.fyRange ? CP.fyRange : null;
+  const CP = S.costPer || {}, rg = CP.fyRange || null;
   const per = !rg && CP.mode && CP.mode !== 'all' ? (CP.mode === 'year' ? CP.year : CP.month) : '';
-  const costs = (await run(() => api('costs', { siteId: r.siteId })) || []).filter(c => { const dd = String(c.date || ''); return rg ? dd.slice(0, 7) >= rg[0] && dd.slice(0, 7) <= rg[1] : !per || dd.indexOf(per) === 0; });
+  const costs = (await run(() => api('costs', { siteId: r.siteId })) || []).filter(c => { const dd = String(c.date || ''); return rg ? dd >= rg[0] && dd <= (rg[1].length === 7 ? rg[1] + '-99' : rg[1]) : !per || dd.indexOf(per) === 0; });
   const jouyou = r.contractType === '常用';
   modal(`<h2>${esc(r.name)} の原価内訳 <span class="pill ${jouyou ? 'tmp' : ''}">${esc(r.contractType)}</span></h2>
     ${jouyou ? `<div class="card" style="background:var(--g2)"><b>常用の請求書を作る</b>
