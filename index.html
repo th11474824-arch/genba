@@ -1513,6 +1513,12 @@ async function viewAdmin() {
     const ss = S.sites.filter(x => (x.client || '') === c && (SF.done || x.status !== '完了')).sort((a, b) => (a.status === '完了') - (b.status === '完了') || a.name.localeCompare(b.name, 'ja'));
     return { client: c, color: (ss[0] || S.sites.find(x => (x.client || '') === c) || {}).color || '#3b82f6', sites: ss };
   }).filter(g => g.sites.length);
+  // 元請名の表記ゆれ(「株式会社」の有無・空白の違い)と、案件だけに残っている元請名を探す
+  const cKey = v => String(v || '').normalize('NFKC').replace(/[\s\u3000]/g, '').replace(/株式会社|有限会社|合同会社|\(株\)|\(有\)|\(同\)|㈱|㈲/g, '');
+  const cCnt = n => S.sites.filter(x => x.client === n).length;
+  const cReg = S.clients.map(c => c.name), cAll = [...new Set(cReg.concat(S.sites.map(x => x.client).filter(Boolean)))];
+  const cSame = Object.values(cAll.reduce((m, n) => { const k = cKey(n) || n; (m[k] = m[k] || []).push(n); return m; }, {})).filter(g => g.length > 1);
+  const cLost = cAll.filter(n => cReg.indexOf(n) < 0 && !cSame.some(g => g.indexOf(n) >= 0));
   $('#view').innerHTML = `<div class="card"><div class="calhead"><h2 style="margin:0">案件一覧</h2><button class="btn sm" id="sadd">+ 案件を作成</button></div>
     <div class="cpk-cl" style="margin:4px 0 8px"><button type="button" data-sf="__all" class="${SF.client == null ? 'on' : ''}" style="--c:#2e6b4f"><i></i>すべて<small>${S.sites.length}</small></button>${clAll.map(c => { const ss = S.sites.filter(x => (x.client || '') === c); return `<button type="button" data-sf="${esc(c)}" class="${SF.client === c ? 'on' : ''}" style="--c:${esc((ss[0] || {}).color || '#3b82f6')}"><i></i>${esc(c || '元請なし')}<small>${ss.length}</small></button>`; }).join('')}</div>
     <label style="display:flex;gap:6px;align-items:center;margin:0 0 6px;color:var(--txt)"><input type="checkbox" id="sf_done" style="width:auto" ${SF.done ? 'checked' : ''}>完了した案件も表示</label>
@@ -1520,9 +1526,11 @@ async function viewAdmin() {
     ${siteGroups().map(g => `<tr class="cogrp"><td colspan="7"><span class="sw" style="background:${esc(g.color)};vertical-align:-2px"></span> ${esc(g.client || '元請なし')}<span class="muted">(${g.sites.length}件)</span></td></tr>` + g.sites.map(s => `<tr><td><span class="sw" style="background:${esc(s.color)}"></span></td><td>${esc(s.name)}</td><td>${esc(s.client)}</td><td>${esc(s.contractType || '請負')}${s.contractType === '常用' && s.unitPrice ? '<br><span class="muted">' + num(s.unitPrice) + '円/人工</span>' : ''}</td><td>${esc(s.address)}</td><td>${esc(s.status)}</td><td style="white-space:nowrap"><button class="btn out sm" data-s="${esc(s.siteId)}">編集</button> <button class="btn out sm" data-sdel="${esc(s.siteId)}" style="color:#c0392b;border-color:#c0392b">削除</button></td></tr>`).join('')).join('') || '<tr><td colspan="7" class="muted">該当する案件はありません</td></tr>'}
     </table></div></div>
     <div class="card"><div class="calhead"><h2 style="margin:0">元請と色</h2><button class="btn sm" id="cadd">+ 元請を追加</button></div>
-      <p class="muted">常用単価:常用の案件の請求書・売上に使います(案件ごとに常用単価を入れた場合は案件の単価が優先)。案件の色は元請ごとに統一されます。色を変えると、その元請の全案件(カレンダー・出勤簿・原価表)の色が変わります。新しい元請は自動で色が付きます。</p>
-      <div class="scroll"><table><tr><th>色</th><th>元請</th><th>常用単価(円/人工・税抜)</th><th class="n">案件数</th></tr>
-      ${S.clients.map(c => `<tr><td><input type="color" data-cc="${esc(c.name)}" value="${esc(c.color || '#3b82f6')}" style="width:56px;height:36px;padding:2px"></td><td>${esc(c.name)}</td><td><input type="number" data-cu="${esc(c.name)}" value="${esc(c.unitPrice || '')}" placeholder="例:25000" style="width:120px"></td><td class="n">${c.sites}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">まだありません(案件で元請を入れると自動で追加されます)</td></tr>'}
+      <p class="muted">常用単価:常用の案件の請求書・売上に使います(案件ごとに常用単価を入れた場合は案件の単価が優先)。案件の色は元請ごとに統一されます。色を変えると、その元請の全案件(カレンダー・出勤簿・原価表)の色が変わります。新しい元請は自動で色が付きます。名前は「名前を変更」で直すと、案件・請求書・見積書・原価管理表・集計にもまとめて反映されます(スプレッドシートの「元請」シートだけを直しても、案件には反映されません)。</p>
+      ${cSame.map((g, i) => `<div class="samebox"><div>同じ元請で名前がそろっていないようです:<br>${g.map(n => `<b>${esc(n)}</b><span class="muted">(案件${cCnt(n)}件${cReg.indexOf(n) < 0 ? '・一覧にない名前' : ''})</span>`).join(' / ')}</div><button class="btn sm" data-csame="${i}">名前をそろえる</button></div>`).join('')}
+      ${cLost.map((n, i) => `<div class="samebox"><div><b>${esc(n)}</b><span class="muted">(案件${cCnt(n)}件)</span> は、案件で使われていますが元請の一覧にありません。</div><button class="btn sm" data-clost="${i}">名前を変更</button></div>`).join('')}
+      <div class="scroll"><table><tr><th>色</th><th>元請</th><th>常用単価(円/人工・税抜)</th><th class="n">案件数</th><th></th></tr>
+      ${S.clients.map(c => `<tr><td><input type="color" data-cc="${esc(c.name)}" value="${esc(c.color || '#3b82f6')}" style="width:56px;height:36px;padding:2px"></td><td>${esc(c.name)}</td><td><input type="number" data-cu="${esc(c.name)}" value="${esc(c.unitPrice || '')}" placeholder="例:25000" style="width:120px"></td><td class="n">${c.sites}</td><td><button class="btn out sm" data-cren="${esc(c.name)}">名前を変更</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">まだありません(案件で元請を入れると自動で追加されます)</td></tr>'}
       </table></div></div>
     ${users ? `<div class="card"><div class="calhead"><h2 style="margin:0">ユーザーと権限(管理者・事務)</h2><button class="btn sm" id="uadd">+ 作業員を追加</button></div>
       ${matchIds.map(pid => { const p = users.find(u => u.userId === pid); return `<div class="samebox"><div><b>${esc(p.name)}</b> さんが${p.role === 'pending' ? 'LINEから申請しています' : 'LINEで登録済みです'}。同じ名前の手動登録(${sameName[pid].map(m => esc(m.name)).join('、')})があります。<br><span class="muted">本人なら、紐付けると1人にまとまり、手動登録の権限(${esc(ROLE[sameName[pid][0].role])})で承認されます。記録も引き継がれます。</span></div><button class="btn sm" data-same="${esc(pid)}">紐付ける</button></div>`; }).join('')}
@@ -1556,6 +1564,36 @@ async function viewAdmin() {
   $('#sadd').onclick = () => siteForm({});
   document.querySelectorAll('[data-cu]').forEach(inp => inp.onchange = () => run(async () => { await api('saveClient', { name: inp.dataset.cu, unitPrice: inp.value }); toast('常用単価を保存しました(案件に常用単価がないときに使います)'); }));
   document.querySelectorAll('[data-cc]').forEach(inp => inp.onchange = () => run(async () => { await api('saveClient', { name: inp.dataset.cc, color: inp.value }); toast('色を変更しました'); viewAdmin(); }));
+  // 元請名の変更・統一(一覧と案件をまとめて変える)
+  const cRename = (olds, name) => run(async () => {
+    if (S.clients.length && !S.clients[0].canRename) throw new Error('元請名の変更には、新しい Code.gs が必要です(貼り替え → デプロイを管理 → 新バージョン)');
+    for (const o of olds.filter(o => o !== name)) {
+      await api('saveClient', { name, oldName: o });
+      [S.siteF, S.costF, S.aggF, S.rosterF].forEach(f => { if (f && f.client === o) f.client = name; });
+    }
+    closeModal(); toast('元請名を「' + name + '」にそろえました'); viewAdmin();
+  });
+  const cRenForm = old => {
+    modal(`<h2>元請名を変更</h2><p>今の名前:<b>${esc(old)}</b>(案件${cCnt(old)}件)</p><label>新しい名前 *</label><input id="cr_name" value="${esc(old)}" placeholder="例:株式会社△△建設">
+      <p class="muted">この元請の案件すべてに反映されます。作成済みの請求書・見積書も、次に印刷すると新しい名前の宛名になります。</p>
+      <div class="row" style="margin-top:14px"><button class="btn" id="cr_save">変更する</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
+    $('#cr_save').onclick = () => {
+      const v = $('#cr_name').value.trim(); if (!v) { showErr('元請名を入力してください'); return; }
+      if (v === old && cReg.indexOf(old) >= 0) { closeModal(); return; }
+      if (v === old) { run(async () => { await api('saveClient', { name: v }); closeModal(); toast('元請の一覧に追加しました'); viewAdmin(); }); return; }
+      if (cAll.indexOf(v) >= 0 && !confirm(`「${v}」はすでにあります。「${old}」の案件を「${v}」にまとめますか?(元に戻せません)`)) return;
+      cRename([old], v);
+    };
+  };
+  document.querySelectorAll('[data-cren]').forEach(b => b.onclick = () => cRenForm(b.dataset.cren));
+  document.querySelectorAll('[data-clost]').forEach(b => b.onclick = () => cRenForm(cLost[Number(b.dataset.clost)]));
+  document.querySelectorAll('[data-csame]').forEach(b => b.onclick = () => {
+    const g = cSame[Number(b.dataset.csame)], best = g.slice().sort((x, y) => (cReg.indexOf(y) >= 0) - (cReg.indexOf(x) >= 0) || y.length - x.length)[0];
+    modal(`<h2>元請名をそろえる</h2><label>残す名前(宛名に印刷される名前)</label><select id="cs_name">${g.map(n => `<option value="${esc(n)}" ${n === best ? 'selected' : ''}>${esc(n)}(案件${cCnt(n)}件)</option>`).join('')}</select>
+      <p class="muted">ほかの名前の案件は、すべて選んだ名前に変わり、1つの元請にまとまります(元に戻せません)。別の会社の場合はキャンセルしてください。作成済みの請求書・見積書も、次に印刷すると選んだ名前の宛名になります。</p>
+      <div class="row" style="margin-top:14px"><button class="btn" id="cs_ok">そろえる</button><button class="btn out" onclick="closeModal()">キャンセル</button></div>`);
+    $('#cs_ok').onclick = () => cRename(g, g[$('#cs_name').selectedIndex]);
+  });
   $('#cadd').onclick = () => {
     modal(`<h2>元請を追加</h2><label>元請名 *</label><input id="c_name" placeholder="例:△△建設株式会社">
       <label>色(空けると自動)</label><input type="color" id="c_color" value="#3b82f6" style="height:44px"><div class="chips" style="margin-top:6px"><label><input type="checkbox" id="c_auto" checked>色を自動で決める</label></div>
@@ -1698,7 +1736,7 @@ function siteForm(s) {
   modal(`<h2>${s.siteId ? '案件を編集' : '案件を作成'}</h2>
     <label>案件名(現場名) *</label><input id="s_name" value="${esc(s.name || '')}" placeholder="例:●●ビル施工工事">
     <label>元請(選ぶと色が自動で決まります)</label>
-    <div class="row"><select id="s_client_sel" style="flex:3"><option value="">(なし)</option>${(S.clients || []).map(c => `<option value="${esc(c.name)}" data-color="${esc(c.color)}" ${c.name === s.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">+ 新しい元請を入力</option></select>
+    <div class="row"><select id="s_client_sel" style="flex:3"><option value="">(なし)</option>${(S.clients || []).map(c => `<option value="${esc(c.name)}" data-color="${esc(c.color)}" ${c.name === s.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}${s.client && !(S.clients || []).some(c => c.name === s.client) ? `<option value="${esc(s.client)}" data-color="${esc(s.color)}" selected>${esc(s.client)}</option>` : ''}<option value="__new">+ 新しい元請を入力</option></select>
       <span id="s_sw" class="sw" style="flex:0 0 40px;height:44px;border-radius:8px;margin:0"></span></div>
     <input id="s_client_new" placeholder="新しい元請名(例:△△建設株式会社)" style="display:none;margin-top:6px">
     <label>住所</label><input id="s_addr" value="${esc(s.address || '')}">
