@@ -1861,7 +1861,7 @@ async function moneySummary() {
     ${rows.map((r, i) => `<tr class="click" data-i="${i}"><td><span class="sw" style="background:${esc(r.color)}"></span>${esc(r.name)}</td><td>${esc(r.client)}</td>
       <td><span class="pill ${r.contractType === '常用' ? 'tmp' : ''}">${esc(r.contractType)}</span></td>
       <td>${pill(r.estStatus)}</td><td>${pill(r.billStatus)}${r.progress ? `<br><span style="font-size:11px;color:var(--g);font-weight:700">出来高 ${r.progress}%</span>` : ''}${r.draft ? `<br><span class="muted" style="font-size:11px">未送付${r.draft}件</span>` : ''}</td>
-      <td class="n ${r.unbilled ? 'neg' : ''}">${num(r.unbilled)}</td><td class="n">${num(r.unpaid)}</td><td class="n">${r.manDays}</td>
+      <td class="n ${r.unbilled ? 'neg' : ''}">${num(r.unbilled)}</td><td class="n">${num(r.unpaid)}${r.unpaid ? `<br><button type="button" class="btn sm" data-pay-in="${i}" style="margin-top:4px;padding:5px 10px">入金済みにする</button>` : ''}</td><td class="n">${r.manDays}</td>
       <td class="n">${num(r.sales)}<br><span class="muted" style="font-size:11px">${esc(r.basis)}</span></td><td class="n">${num(r.labor)}</td><td class="n">${num(r.expense)}</td>${C.map(c => `<td class="n">${num(r.cats[c])}</td>`).join('')}
       <td class="n"><b>${num(r.cost)}</b></td><td class="n ${r.gross < 0 ? 'neg' : 'pos'}">${num(r.gross)}</td><td class="n">${pct(r.grossRate)}</td>
       <td class="n">${r.budget ? num(r.budget) : '—'}</td><td class="n ${r.budgetRate > 100 ? 'neg' : ''}">${pct(r.budgetRate)}</td><td class="n">${num(r.billed)}</td><td class="n">${num(r.paid)}</td></tr>`).join('')
@@ -1891,6 +1891,7 @@ async function moneySummary() {
   if ($('#fycur')) { $('#fycur').onclick = () => { PR.fy = curFY; moneySummary(); }; $('#fyprev').onclick = () => { PR.fy = curFY - 1; moneySummary(); }; }
   document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.billFilter = b.dataset.f; moneySummary(); });
   document.querySelectorAll('tr[data-i]').forEach(tr => tr.onclick = () => costDetail(rows[Number(tr.dataset.i)], C));
+  document.querySelectorAll('[data-pay-in]').forEach(b => b.onclick = e => { e.stopPropagation(); payIn(rows[Number(b.dataset.payIn)]); }); // 行のタップ(内訳)は開かない
   $('#ccsv').onclick = () => {
     TBL.cost = { title: '原価管理表_' + [pLabel, CF.client, CF.siteId ? fSite.name : ''].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g, '-'), head: ['案件', '元請', '区分', '見積', '請求', '未請求額', '未入金額', '人工', '売上', '売上の根拠', '労務費', '経費', ...C, '原価計', '粗利', '粗利率(%)', '実行予算', '予算消化(%)', '請求済', '入金済'],
       rows: rows.map(r => [r.name, r.client, r.contractType, r.estStatus, r.billStatus, r.unbilled, r.unpaid, r.manDays, r.sales, r.basis, r.labor, r.expense, ...C.map(c => r.cats[c]), r.cost, r.gross, nz(r.grossRate, ''), r.budget || '', nz(r.budgetRate, ''), r.billed, r.paid]) };
@@ -1925,11 +1926,58 @@ async function costDetail(r, C) {
     ${r.noWage ? `<p class="neg" style="font-size:13px">日当が未設定の人の出勤が${r.noWage}件あり、労務費に入っていません(「管理」タブで日当を設定)。</p>` : ''}
     <h3>原価入力の明細</h3>${costs.length ? `<div class="scroll"><table><tr><th>日付</th><th>費目</th><th>支払先</th><th>内容</th><th class="n">金額</th></tr>
       ${costs.map(c => `<tr><td>${esc(c.date)}</td><td>${esc(c.category)}</td><td>${esc(c.vendor)}</td><td>${esc(c.content)}</td><td class="n">${num(c.amount)}</td></tr>`).join('')}</table></div>` : '<p class="muted">まだありません</p>'}
-    <div class="row" style="margin-top:12px"><button class="btn" id="cd_add">この案件の原価を入力</button><button class="btn out" onclick="closeModal()">閉じる</button></div>`, true);
+    <div class="row" style="margin-top:12px">${r.unpaid ? '<button class="btn" id="cd_pay">入金済みにする</button>' : r.paid || r.billStatus === '入金済' ? '<button class="btn out" id="cd_pay">入金の確認・取り消し</button>' : ''}<button class="btn" id="cd_add">この案件の原価を入力</button><button class="btn out" onclick="closeModal()">閉じる</button></div>`, true);
+  if ($('#cd_pay')) $('#cd_pay').onclick = () => payIn(r);
   $('#cd_add').onclick = () => { closeModal(); S.moneySub = 'costs'; S.costSite = r.siteId; viewMoney(); };
   if ($('#jy_go')) $('#jy_go').onclick = () => run(async () => {
     const inv = await api('jouyouInvoice', { siteId: r.siteId, month: $('#jy_m').value });
     closeModal(); toast(`請求書 ${inv.no} を作成しました(内容を確認して印刷してください)`); S.moneySub = 'invoices'; viewMoney();
+  });
+}
+
+// 入金の登録:案件の未入金の請求書を選び、入金日を入れて「入金済」にする(間違えたら「未入金に戻す」)
+async function payIn(r) {
+  // ほかの人の修正を古い内容で上書きしないよう、保存分ではなく最新の請求書を読む
+  const list = await run(() => apiRaw('docs', { type: 'invoices', siteId: r.siteId })); if (!list) return;
+  const un = list.filter(d => d.status === '請求済').sort((a, b) => (a.issueDate < b.issueDate ? -1 : 1));
+  const done = list.filter(d => d.status === '入金済').sort((a, b) => ((a.paidDate || a.issueDate) < (b.paidDate || b.issueDate) ? 1 : -1));
+  const multi = d => d.siteIds && d.siteIds.length > 1 ? `<br><span style="font-size:12px;color:#b45309">${d.siteIds.length}件の案件をまとめた請求書です(${esc((d.siteNames || []).join('、'))})。まとめて入金済みになります</span>` : '';
+  modal(`<h2>${esc(r.name)} の入金</h2>
+    ${un.length ? `<label>入金日</label><input type="date" id="pi_date" value="${ymd(new Date())}" style="width:auto">
+      <h3>未入金の請求書</h3>
+      ${un.map((d, i) => `<label class="list-item" style="display:flex;gap:10px;align-items:flex-start;color:var(--txt);font-size:15px;margin:0;cursor:pointer"><input type="checkbox" class="pi_c" value="${i}" style="width:20px;height:20px;flex:0 0 auto" ${un.length === 1 ? 'checked' : ''}>
+        <span style="flex:1;min-width:0"><b>${esc(d.title)}</b><br><span class="muted">${esc(d.no)} / 請求日 ${esc(d.issueDate)}${d.dueDate ? ' / 期限 ' + esc(d.dueDate) : ''}</span>${multi(d)}</span><b style="white-space:nowrap">${yen(d.total)}</b></label>`).join('')}
+      <p style="text-align:right;margin:10px 0">選んだ請求書の合計(税込) <b id="pi_sum" style="font-size:18px"></b></p>` : '<p>未入金の請求書はありません。</p>'}
+    <div class="row">${un.length ? '<button class="btn" id="pi_ok">入金済みにする</button>' : ''}<button class="btn out" onclick="closeModal()">閉じる</button></div>
+    ${done.length ? `<details style="margin-top:14px"><summary class="muted" style="cursor:pointer">入金済みの請求書(${done.length}件)</summary>
+      ${done.map((d, i) => `<div class="list-item" style="display:flex;gap:10px;align-items:center"><span style="flex:1;min-width:0"><b>${esc(d.title)}</b><br><span class="muted">${esc(d.no)} / 入金 ${esc(d.paidDate || '—')} / ${yen(d.total)}</span>${d.siteIds && d.siteIds.length > 1 ? `<br><span class="muted" style="font-size:12px">${d.siteIds.length}件の案件をまとめた請求書</span>` : ''}</span><button type="button" class="btn out sm" data-unpay="${i}">未入金に戻す</button></div>`).join('')}</details>` : ''}`, true);
+  // 請求書の中身は変えずに、状態と入金日だけを変えて保存する
+  const save = (d, status, paidDate) => {
+    const its = d.items || [], am = i => Math.floor((Number(i.qty) || 0) * (Number(i.price) || 0)), rate = d.taxRate === '' || d.taxRate == null ? 10 : Number(d.taxRate);
+    const total = its.reduce((n, i) => n + am(i), 0) + Math.floor(its.filter(i => !i.noTax).reduce((n, i) => n + am(i), 0) * rate / 100);
+    if (total !== Number(d.total)) return Promise.reject(new Error('シートで金額が直接直されているため、ここでは変更できません。「請求書」の「編集」で確認してください')); // 保存すると明細から計算し直されて金額が変わるため
+    return api('saveDoc', { type: 'invoices', id: d.id, siteId: d.siteId, status, title: d.title, issueDate: d.issueDate, dueDate: d.dueDate, taxRate: d.taxRate, items: its, note: d.note, billType: d.billType, progress: d.progress, paidDate });
+  };
+  const finish = () => { S.touched = false; closeModal(); if (S.tab === 'money' && (S.moneySub || 'summary') === 'summary') moneySummary(); };
+  if (un.length) {
+    const sel = () => [...document.querySelectorAll('.pi_c:checked')].map(c => un[Number(c.value)]);
+    const draw = () => { const x = sel(); $('#pi_sum').textContent = yen(x.reduce((n, d) => n + Number(d.total || 0), 0)); $('#pi_ok').disabled = !x.length; };
+    document.querySelectorAll('.pi_c').forEach(c => c.onchange = draw); draw();
+    $('#pi_ok').onclick = async () => {
+      const x = sel(), dt = $('#pi_date').value;
+      if (!dt) { showErr('入金日を入れてください'); return; }
+      $('#pi_ok').disabled = true; $('#pi_ok').textContent = '保存中…';
+      const res = await Promise.all(x.map(d => save(d, '入金済', dt).then(() => null, e => `${d.no}:${tErr(e.message)}`)));
+      const ng = res.filter(Boolean), ok = x.length - ng.length;
+      finish();
+      if (ok) toast(`${ok}件を入金済みにしました`);
+      if (ng.length) showErr('入金済みにできなかった請求書があります\n' + ng.join('\n'));
+    };
+  }
+  document.querySelectorAll('[data-unpay]').forEach(b => b.onclick = () => {
+    const d = done[Number(b.dataset.unpay)];
+    if (!confirm(`${d.no}「${d.title}」を未入金に戻しますか?(入金日は消えます)`)) return;
+    b.disabled = true; run(async () => { await save(d, '請求済', ''); finish(); toast('未入金に戻しました'); }).then(() => { b.disabled = false; });
   });
 }
 
